@@ -23,3 +23,5 @@ jobs:
         run: node scripts/verify-tco.mjs
       - name: Lifestyle engine verification
         run: node scripts/verify-lifestyle.mjs
+      - name: Money values engine verification
+        run: node scripts/verify-money-values.mjs

@@ -49,6 +49,18 @@ export const ROUTE_META = {
     priority: '0.9',
     calculator: true,
   },
+  '/money-values': {
+    title: 'Money Values Assessment: What Do You Love Spending On? | Cash Pedal',
+    description:
+      'A short money-personality quiz that finds the spending categories you value most, then builds a budget around them from your income and state.',
+    h1: 'What do you actually love spending on?',
+    intro: [
+      'The Cash Pedal Money Values Assessment asks 30 quick questions about how you like to spend, save and live, then places you on four money dimensions (now vs later, experiences vs things, shared vs independent, convenience vs do-it-yourself) and one of 16 money personalities.',
+      'Twelve spending categories are ranked into love, like and cut tiers. Add your income, state and household and the assessment builds a values-based monthly budget: fixed costs, guilt-free rich-life spending split by your values, and savings for future you.',
+    ],
+    priority: '0.7',
+    indexable: false, // beta: keep out of the sitemap and search results until launch
+  },
   '/affordability': {
     title: 'How Much Car Can I Afford? Car Affordability Calculator | Cash Pedal',
     description:

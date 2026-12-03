@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import Navbar from '../components/Navbar'
 import Footer from '../components/Footer'
 
-const LAST_UPDATED = 'July 2026'
+const LAST_UPDATED = 'December 2026'
 const CONTACT_EMAIL = 'support@cashpedal.io'
 
 function Section({ title, children }) {
@@ -56,7 +56,7 @@ export default function Privacy() {
             Your Data &amp; Privacy
           </h1>
           <p className="text-[var(--text-muted)] text-sm mb-8 anim-1">
-            Last updated: {LAST_UPDATED} &nbsp;·&nbsp; Version 1.1
+            Last updated: {LAST_UPDATED} &nbsp;·&nbsp; Version 1.2
           </p>
 
           <Section title="1. Who we are">
@@ -121,6 +121,20 @@ export default function Privacy() {
                 '365 days, then auto-deleted',
               ],
               [
+                'Vehicle searches',
+                'Random session ID, vehicle make, model and year you selected, and your state (if entered)',
+                'Ranking the most-searched vehicles nationally and by state, published only in aggregate on our Market Data page and in aggregate market reports',
+                'Legitimate interests (Art. 6(1)(f)) — product analytics and aggregate market research',
+                '365 days, then auto-deleted',
+              ],
+              [
+                'Calculation snapshots',
+                'Random session ID, vehicle make, model and year, and the values you entered: asking price, mileage, loan term, APR, down payment and dealer vs. private sale; your state and the first 3 digits of your ZIP code',
+                'Aggregate research on real-world car prices and financing terms',
+                'Legitimate interests (Art. 6(1)(f)) — product analytics and aggregate market research',
+                '365 days after last update, then auto-deleted',
+              ],
+              [
                 'Money Values Assessment results',
                 'Random session ID, your answers and the personality type, spending-value scores and tags they produce; optionally your state, age range, household type, number of children and a household income band (never your exact income or debt)',
                 'Saving your results so you can return to or share them, and aggregate research on spending values (only groups of 5+ people are ever reported)',
@@ -129,8 +143,15 @@ export default function Privacy() {
               ],
             ]} />
             <p className="text-xs italic">
-              Calculator inputs (vehicle, loan terms, ZIP code) are processed entirely in your browser
-              and are never sent to our servers.
+              Calculator math runs in your browser, but some calculator inputs are sent to our servers.
+              The vehicle you pick and your state are recorded for market rankings, and the numbers you enter
+              in the cost-of-ownership calculators (asking price, mileage, loan term, APR, down payment) are
+              recorded with your state and the first three digits of your ZIP code (see the two analytics
+              rows above). These records carry only your random session ID, never your name, email or IP
+              address. Your full ZIP code is also sent to look up local electricity rates (via OpenEI) and,
+              for Pro members, local market prices (via Marketcheck or Auto.dev). Those lookups are cached
+              by ZIP code only and are not linked to you, and your full ZIP code is never stored with your
+              calculator inputs.
             </p>
           </Section>
 
@@ -218,6 +239,12 @@ export default function Privacy() {
                 'CRM — managing leads and customers',
                 'Name, email address, and purchase status',
                 'legal.hubspot.com/privacy-policy',
+              ],
+              [
+                'OpenEI (NREL Utility Rate Database); Marketcheck and Auto.dev',
+                'Local electricity rates for EV running costs; local vehicle market prices (Pro members only)',
+                'ZIP code (and, for market prices, vehicle year, make and model). Requests are sent from our servers, so these providers never receive your IP address or any identifier',
+                'openei.org · marketcheck.com · auto.dev',
               ],
               [
                 'Google (Analytics 4)',

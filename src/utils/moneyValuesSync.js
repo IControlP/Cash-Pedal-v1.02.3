@@ -4,8 +4,8 @@ import { incomeBand } from './moneyValues.js'
 
 // Server sync for the Money Values Assessment. Pseudonymous: the only id is
 // the browser session UUID. Only a coarse profile is sent — state, age range,
-// household type, child count and an income BAND; raw income and debt stay in
-// the browser.
+// household type, child count, area type (city / metro / rural) and an income
+// BAND; raw income, debt and the specific city stay in the browser.
 
 // form: the page's profile form, or null when the visitor skipped it.
 export async function saveMoneyValues({ answers, tierOverrides, form }) {
@@ -15,6 +15,8 @@ export async function saveMoneyValues({ answers, tierOverrides, form }) {
     household: form.married ? 'couple' : 'single',
     children: form.children,
     income_band: incomeBand((Number(form.income1) || 0) + (form.married ? Number(form.income2) || 0 : 0)),
+    // Area type only ('city' / 'metro' / 'rural'); the specific city never leaves the browser.
+    area_type: form.city ? (form.city.startsWith('_') ? form.city.slice(1) : 'city') : null,
   } : null
   const res = await fetch('/api/money-values', {
     method: 'POST',

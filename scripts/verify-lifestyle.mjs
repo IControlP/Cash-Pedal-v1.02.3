@@ -1,5 +1,5 @@
 // Sanity harness for the lifestyle engine (runs in CI alongside verify-tco.mjs).
-import { computeLifestyle, takeHome, stateIncomeTax, childcareMonthly, cheapCarInsuranceFactor, STATES, debtPayoffGain, costCenters, compareScenarios, equivalentIncome } from '../src/utils/lifestyle.js'
+import { computeLifestyle, areaRow, hasArea, takeHome, stateIncomeTax, childcareMonthly, cheapCarInsuranceFactor, STATES, debtPayoffGain, costCenters, compareScenarios, equivalentIncome } from '../src/utils/lifestyle.js'
 
 let failures = 0
 const check = (name, ok, info = '') => {
@@ -32,6 +32,23 @@ for (const [name, p] of Object.entries(profiles)) {
   check(`${name}: finite outputs`, Number.isFinite(r.car.maxPrice) && Number.isFinite(r.housing.maxPrice) && Number.isFinite(r.lifestyle.total))
   console.log('   ', JSON.stringify({ pillars: r.pillars, housing: [r.housing.verdict, r.housing.maxPrice], best: r.best, car: [r.car.tier, r.car.maxPrice], dining: r.lifestyle.mealsOutPerPersonPerWeek }))
 }
+
+// Area types: every state has a metro row; rural is cheaper than metro wherever it exists.
+let areasOk = true, ruralCheaper = true
+for (const st of Object.keys(STATES)) {
+  if (!areaRow(st, 'metro')) areasOk = false
+  if (!hasArea(st, 'rural')) continue
+  const p = { ...base, state: st }
+  const m = computeLifestyle({ ...p, city: areaRow(st, 'metro') })
+  const r = computeLifestyle({ ...p, city: areaRow(st, 'rural') })
+  // Compare like for like: the same neighborhood type must rent for less (the
+  // engine may legitimately pick a nicer type when rent is cheaper).
+  if (!r.neighborhoods.every((t, i) => t.rent <= m.neighborhoods[i].rent)) { ruralCheaper = false; console.log('   rural not cheaper:', st) }
+  const sum = r.pillars.foundation + r.pillars.lifestyle + r.pillars.cushion
+  if (Math.abs(sum - r.tax.monthly) > 3) areasOk = false
+}
+check('area rows: metro for every state, rural pillars sum to take-home', areasOk)
+check('rural rent ≤ metro rent for every neighborhood type, in every state with a rural portion', ruralCheaper)
 
 // Monotonic: more salary never reduces the buyable home price or car tier.
 let prevH = -1, prevC = -1, mono = true

@@ -4,7 +4,7 @@ import Navbar from '../components/Navbar'
 import Footer from '../components/Footer'
 import { trackEvent } from '../utils/analytics'
 import { safeGet, safeSet } from '../utils/safeStorage'
-import { AGE_RANGES } from '../utils/lifestyle.js'
+import { AGE_RANGES, AREA_TYPES, areaRow, hasArea } from '../utils/lifestyle.js'
 import { STATE_LIST } from '../data/lifestyleSurvey'
 import { QUESTIONS, DIMENSIONS, LIKERT_LABELS, CATEGORIES, QUIZ_VERSION } from '../data/moneyValuesQuiz.js'
 import { assess, valuesBudget, validAnswers, cleanTierOverrides } from '../utils/moneyValues.js'
@@ -15,7 +15,34 @@ const pct = n => `${Math.round(n * 100)}%`
 const STORAGE_KEY = 'cp_money_values'
 const LIFESTYLE_KEY = 'cp_lifestyle_profile'
 
-const DEFAULT_FORM = { married: false, income1: '', income2: '', age: '25-34', state: 'TX', children: 0, debt: '' }
+const DEFAULT_FORM = { married: false, income1: '', income2: '', age: '25-34', state: 'TX', city: '', children: 0, debt: '' }
+
+// form.city: '' (statewide average), '_metro' / '_rural' (area type), or a
+// lifestyleCities.json id ("TX|Austin"). Resolves to the row locationFor() uses.
+function resolveLocation(state, city, cities) {
+  if (!city) return null
+  if (city === '_metro' || city === '_rural') return areaRow(state, city.slice(1))
+  return cities?.[state]?.find(c => c.id === city) ?? null
+}
+
+function LocationSelect({ state, value, onChange, cities }) {
+  const list = cities?.[state] ?? []
+  return (
+    <select className="input-field" value={value} onChange={e => onChange(e.target.value)} aria-label="Where in the state">
+      <option value="">Statewide average</option>
+      <optgroup label="Area type">
+        {AREA_TYPES.filter(a => hasArea(state, a.kind)).map(a => (
+          <option key={a.kind} value={`_${a.kind}`}>{a.label}</option>
+        ))}
+      </optgroup>
+      {list.length > 0 && (
+        <optgroup label="Cities">
+          {list.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </optgroup>
+      )}
+    </select>
+  )
+}
 
 const TIER_META = {
   love: { label: 'Love it', short: 'Spend big', color: 'var(--accent)', bg: 'var(--accent-muted)' },
@@ -139,6 +166,15 @@ export default function MoneyValues() {
   const [sharedState, setSharedState] = useState('none') // none | loading | missing
   const [copied, setCopied] = useState(false)
   const lastSaved = useRef('')
+  const [cities, setCities] = useState(null) // { [state]: city rows sorted by population }
+
+  useEffect(() => {
+    import('../data/lifestyleCities.json').then(m => {
+      const by = {}
+      for (const c of m.default.cities) (by[c.state] ??= []).push(c)
+      setCities(by)
+    }).catch(() => setCities({}))
+  }, [])
 
   // A ?r= share link wins; otherwise restore this browser's saved run, or
   // borrow the profile from the lifestyle calculator.
@@ -170,8 +206,8 @@ export default function MoneyValues() {
       }
       const life = JSON.parse(safeGet(LIFESTYLE_KEY) || 'null')
       if (life?.form) {
-        const { married, income1, income2, age, state, children, debt } = life.form
-        setForm(f => ({ ...f, married, income1, income2, age, state, children, debt }))
+        const { married, income1, income2, age, state, city, children, debt } = life.form
+        setForm(f => ({ ...f, married, income1, income2, age, state, city: city || '', children, debt }))
       }
     } catch { /* ignore corrupt cache */ }
   }, [])
@@ -187,7 +223,11 @@ export default function MoneyValues() {
     age: form.age, state: form.state, married: form.married,
     children: form.children, roommates: 0,
     debtMonthly: Number(form.debt) || 0, savedForHome: 0,
-  }), [form, income1, income2])
+    city: resolveLocation(form.state, form.city, cities),
+  }), [form, income1, income2, cities])
+  const placeLabel = profile.city
+    ? (profile.city.area === 'rural' ? `small towns and rural ${form.state}` : profile.city.area === 'metro' ? `${form.state} metro areas` : `${profile.city.name}, ${form.state}`)
+    : form.state
 
   const budget = useMemo(
     () => (result && hasProfile && income1 > 0 ? valuesBudget(profile, result.scores, tiers) : null),
@@ -277,7 +317,7 @@ export default function MoneyValues() {
   const shell = children => (
     <div className="min-h-screen flex flex-col bg-[var(--bg)]">
       <Navbar />
-      <main className="flex-1 px-4 sm:px-6 pt-24 pb-16">
+      <main className="flex-1 px-4 sm:px-6 pt-20 sm:pt-24 pb-10 sm:pb-16">
         <div className="max-w-3xl mx-auto">{children}</div>
       </main>
       <Footer />
@@ -296,25 +336,27 @@ export default function MoneyValues() {
         )}
         <p className="text-xs font-bold uppercase tracking-wider text-[var(--accent)] mb-3">Beta · Money Values Assessment</p>
         <h1 className="font-display font-extrabold text-white text-3xl sm:text-4xl mb-3">What do you actually love spending on?</h1>
-        <p className="text-[var(--text-muted)] text-lg mb-6">
+        <p className="text-[var(--text-muted)] text-base sm:text-lg mb-5">
           A rich life isn't about spending less on everything. It's about spending big on the few things you love,
           and cutting hard on the things you don't care about. Answer {QUESTIONS.length} quick questions to find
           your money personality and your top spending values. Then we'll build a budget around them.
         </p>
-        <div className="grid sm:grid-cols-3 gap-3 mb-8">
+        <button type="button" className="btn-primary w-full sm:w-auto mb-6" onClick={start}>Start the assessment →</button>
+        <div className="grid sm:grid-cols-3 gap-3">
           {[
             ['🧠', 'Your money personality', 'One of 16 types across four dimensions'],
             ['🎯', 'Your spending values', '12 categories ranked: love, like or cut'],
             ['💵', 'A values-based budget', 'Built from your income, state and household'],
           ].map(([e, t, s]) => (
-            <div key={t} className="card">
+            <div key={t} className="card !p-4 sm:!p-6 flex sm:block items-center gap-3">
               <span className="text-2xl">{e}</span>
-              <p className="text-white font-bold mt-2">{t}</p>
-              <p className="text-sm text-[var(--text-muted)]">{s}</p>
+              <div>
+                <p className="text-white font-bold sm:mt-2">{t}</p>
+                <p className="text-sm text-[var(--text-muted)]">{s}</p>
+              </div>
             </div>
           ))}
         </div>
-        <button type="button" className="btn-primary" onClick={start}>Start the assessment →</button>
         <p className="text-xs text-[var(--text-muted)] mt-6">
           About 4 minutes. Inspired by research on personal values and money attitudes; it's a self-reflection
           tool, not a clinical or validated psychometric test. Budget figures are estimates for education, not
@@ -334,41 +376,47 @@ export default function MoneyValues() {
           <button type="button" className="hover:text-white disabled:opacity-40" disabled={q === 0} onClick={() => setQ(q - 1)}>← Back</button>
           <span>{q + 1} of {QUESTIONS.length}</span>
         </div>
-        <div className="h-1.5 rounded-full mb-8 overflow-hidden" style={{ background: 'var(--border)' }}>
+        <div className="h-1.5 rounded-full mb-5 sm:mb-8 overflow-hidden" style={{ background: 'var(--border)' }}>
           <div className="h-full transition-all" style={{ width: `${progress}%`, background: 'var(--accent)' }} />
         </div>
         <p className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-2">
           {item.type === 'likert' ? 'How true is this for you?' : 'Pick the one that fits best'}
         </p>
-        <h2 className="font-display font-bold text-white text-2xl sm:text-3xl mb-8">{item.text}</h2>
+        <h2 className="font-display font-bold text-white text-xl leading-snug sm:text-3xl mb-5 sm:mb-8">{item.text}</h2>
 
         {item.type === 'likert' ? (
-          <div className="grid gap-2 sm:grid-cols-5">
-            {LIKERT_LABELS.map((label, i) => {
-              const v = i + 1
-              const on = answers[q] === v
-              return (
-                <button key={v} type="button" onClick={() => answer(v)}
-                  className="card text-center py-3 sm:py-4 transition-colors hover:border-[var(--accent)]"
-                  style={on ? { borderColor: 'var(--accent)', background: 'var(--accent-muted)' } : undefined}>
-                  <span className="block font-display font-bold text-xl" style={{ color: on ? 'var(--accent)' : 'white' }}>
-                    {['−−', '−', '·', '+', '++'][i]}
-                  </span>
-                  <span className="block text-xs text-[var(--text-muted)] mt-1">{label}</span>
-                </button>
-              )
-            })}
+          <div key={q}>
+            {/* One row of five on every screen size; labels move under the row on phones. */}
+            <div className="grid grid-cols-5 gap-2">
+              {LIKERT_LABELS.map((label, i) => {
+                const v = i + 1
+                const on = answers[q] === v
+                return (
+                  <button key={v} type="button" onClick={() => answer(v)} aria-label={label}
+                    className="card !p-0 h-14 sm:h-auto sm:!py-4 sm:!px-2 flex flex-col items-center justify-center text-center transition-colors [@media(hover:hover)]:hover:border-[var(--accent)]"
+                    style={on ? { borderColor: 'var(--accent)', background: 'var(--accent-muted)' } : undefined}>
+                    <span className="block font-display font-bold text-lg sm:text-xl" style={{ color: on ? 'var(--accent)' : 'white' }}>
+                      {['−−', '−', '·', '+', '++'][i]}
+                    </span>
+                    <span className="hidden sm:block text-xs text-[var(--text-muted)] mt-1">{label}</span>
+                  </button>
+                )
+              })}
+            </div>
+            <div className="flex justify-between text-xs text-[var(--text-muted)] mt-2 sm:hidden">
+              <span>Strongly disagree</span><span>Neutral</span><span>Strongly agree</span>
+            </div>
           </div>
         ) : (
-          <div className="grid gap-3">
+          <div key={q} className="grid gap-2 sm:gap-3">
             {item.options.map((o, i) => {
               const on = answers[q] === i
               return (
                 <button key={o.label} type="button" onClick={() => answer(i)}
-                  className="card text-left flex items-center gap-4 transition-colors hover:border-[var(--accent)]"
+                  className="card !px-4 !py-3 sm:!p-6 text-left flex items-center gap-3 sm:gap-4 transition-colors [@media(hover:hover)]:hover:border-[var(--accent)]"
                   style={on ? { borderColor: 'var(--accent)', background: 'var(--accent-muted)' } : undefined}>
-                  <span className="text-3xl">{o.emoji}</span>
-                  <span className="text-white font-semibold">{o.label}</span>
+                  <span className="text-2xl sm:text-3xl">{o.emoji}</span>
+                  <span className="text-white font-semibold text-sm sm:text-base leading-snug">{o.label}</span>
                 </button>
               )
             })}
@@ -383,11 +431,11 @@ export default function MoneyValues() {
     return shell(
       <>
         <button className="text-sm text-[var(--text-muted)] hover:text-white mb-4" onClick={() => { setQ(QUESTIONS.length - 1); setStep('quiz') }}>← Back to questions</button>
-        <h1 className="font-display font-extrabold text-white text-3xl sm:text-4xl mb-3">Now, your financial profile</h1>
-        <p className="text-[var(--text-muted)] text-lg mb-8">
-          We'll turn your values into a monthly plan using real take-home pay, taxes and cost of living for your state.
+        <h1 className="font-display font-extrabold text-white text-2xl sm:text-4xl mb-3">Now, your financial profile</h1>
+        <p className="text-[var(--text-muted)] text-base sm:text-lg mb-6 sm:mb-8">
+          We'll turn your values into a monthly plan using real take-home pay, taxes and cost of living where you live.
         </p>
-        <div className="card flex flex-col gap-6">
+        <div className="card !p-4 sm:!p-6 flex flex-col gap-5 sm:gap-6">
           <Field label="Household">
             <Segmented value={form.married} onChange={v => set('married', v)}
               options={[{ value: false, label: 'Just me' }, { value: true, label: 'Married / partnered' }]} />
@@ -409,11 +457,15 @@ export default function MoneyValues() {
               </select>
             </Field>
             <Field label="State">
-              <select className="input-field" value={form.state} onChange={e => set('state', e.target.value)}>
+              <select className="input-field" value={form.state} onChange={e => setForm(f => ({ ...f, state: e.target.value, city: '' }))}>
                 {STATE_LIST.map(([c, n]) => <option key={c} value={c}>{n}</option>)}
               </select>
             </Field>
           </div>
+          <Field label={`Where in ${STATE_LIST.find(([c]) => c === form.state)?.[1] ?? 'your state'}?`}
+            hint="Rent, home prices and everyday costs vary a lot within a state. Pick your city, or the kind of area you live in if it isn't listed.">
+            <LocationSelect state={form.state} value={form.city} onChange={v => set('city', v)} cities={cities} />
+          </Field>
           <Field label="Children">
             <Segmented value={form.children} onChange={v => set('children', v)}
               options={[{ value: 0, label: 'None' }, { value: 1, label: '1' }, { value: 2, label: '2' }, { value: 3, label: '3+' }]} />
@@ -421,16 +473,18 @@ export default function MoneyValues() {
           <Field label="Monthly debt payments" hint="Student loans, credit cards, existing car loan. Leave blank if none.">
             <MoneyInput value={form.debt} onChange={v => set('debt', v)} placeholder="0" />
           </Field>
-          <div className="flex flex-wrap gap-3 items-center">
-            <button type="button" className="btn-primary disabled:opacity-50" disabled={!(income1 > 0)}
-              onClick={() => { setHasProfile(true); setStep('results'); trackEvent('money_values_budget', { state: form.state }); top() }}>
-              See my results →
-            </button>
-            <button type="button" className="text-sm text-[var(--text-muted)] hover:text-white"
-              onClick={() => { setHasProfile(false); setStep('results'); top() }}>
-              Skip: just show my values
-            </button>
-          </div>
+        </div>
+        {/* Pinned to the bottom of the screen on phones so the next step is always in reach. */}
+        <div className="sticky bottom-0 -mx-4 px-4 py-3 mt-4 border-t sm:static sm:mx-0 sm:px-0 sm:py-0 sm:mt-6 sm:border-0 flex flex-wrap gap-x-4 gap-y-2 items-center"
+          style={{ background: 'var(--bg)', borderColor: 'var(--border)' }}>
+          <button type="button" className="btn-primary w-full sm:w-auto disabled:opacity-50" disabled={!(income1 > 0)}
+            onClick={() => { setHasProfile(true); setStep('results'); trackEvent('money_values_budget', { state: form.state, area: form.city ? (form.city.startsWith('_') ? form.city.slice(1) : 'city') : 'state' }); top() }}>
+            {income1 > 0 ? 'See my results →' : 'Enter your income to continue'}
+          </button>
+          <button type="button" className="text-sm text-[var(--text-muted)] hover:text-white w-full sm:w-auto text-center"
+            onClick={() => { setHasProfile(false); setStep('results'); top() }}>
+            Skip: just show my values
+          </button>
         </div>
       </>
     )
@@ -524,12 +578,12 @@ export default function MoneyValues() {
             <h2 className="font-display font-bold text-white text-xl mb-1">Your values-based budget</h2>
             <p className="text-sm text-[var(--text-muted)] mb-5">
               Take-home pay of about <span className="text-white font-semibold">{usd(budget.takeHome)}/mo</span> after
-              federal, FICA and {form.state} taxes.
+              federal, FICA and {form.state} taxes, with housing and everyday costs for {placeLabel}.
             </p>
             <PillarStack pillars={budget.pillars} takeHome={budget.takeHome} />
             {budget.lifestyle.housing.stretched && (
               <p className="text-xs mt-3" style={{ color: '#c98500' }}>
-                Fixed costs are tight at this income in {form.state}, so rich-life and savings money is squeezed.
+                Fixed costs are tight at this income in {placeLabel}, so rich-life and savings money is squeezed.
                 Cutting a fixed cost (housing, debt) frees the most room.
               </p>
             )}

@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import Navbar from '../components/Navbar'
 import Footer from '../components/Footer'
@@ -6,8 +6,9 @@ import { trackEvent } from '../utils/analytics'
 import { safeGet, safeSet } from '../utils/safeStorage'
 import { AGE_RANGES } from '../utils/lifestyle.js'
 import { STATE_LIST } from '../data/lifestyleSurvey'
-import { QUESTIONS, DIMENSIONS, LIKERT_LABELS, CATEGORIES } from '../data/moneyValuesQuiz.js'
-import { assess, valuesBudget } from '../utils/moneyValues.js'
+import { QUESTIONS, DIMENSIONS, LIKERT_LABELS, CATEGORIES, QUIZ_VERSION } from '../data/moneyValuesQuiz.js'
+import { assess, valuesBudget, validAnswers, cleanTierOverrides } from '../utils/moneyValues.js'
+import { saveMoneyValues, fetchSharedMoneyValues, deleteMoneyValues, shareUrl } from '../utils/moneyValuesSync'
 
 const usd = n => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(n)
 const pct = n => `${Math.round(n * 100)}%`
@@ -69,7 +70,7 @@ function TierChip({ tier, onClick }) {
   const t = TIER_META[tier]
   return (
     <button
-      type="button" onClick={onClick} title="Tap to change"
+      type="button" onClick={onClick} disabled={!onClick} title={onClick ? 'Tap to change' : undefined}
       className="shrink-0 px-2.5 py-1 rounded-full border text-xs font-bold transition-colors"
       style={{ borderColor: t.color, color: t.color, background: t.bg }}
     >{t.label}</button>
@@ -132,15 +133,37 @@ export default function MoneyValues() {
   const [form, setForm] = useState(DEFAULT_FORM)
   const [hasProfile, setHasProfile] = useState(false)
   const [tierOverrides, setTierOverrides] = useState({})
+  const [resultId, setResultId] = useState(null)        // server share code for this browser's result
+  const [saveStatus, setSaveStatus] = useState('idle')  // idle | saving | saved | local | error
+  const [shared, setShared] = useState(false)           // viewing someone's ?r= link (read-only)
+  const [sharedState, setSharedState] = useState('none') // none | loading | missing
+  const [copied, setCopied] = useState(false)
+  const lastSaved = useRef('')
 
-  // Restore a saved run, or borrow the profile from the lifestyle calculator.
+  // A ?r= share link wins; otherwise restore this browser's saved run, or
+  // borrow the profile from the lifestyle calculator.
   useEffect(() => {
+    const r = new URLSearchParams(window.location.search).get('r')
+    if (r) {
+      setSharedState('loading')
+      fetchSharedMoneyValues(r).then(data => {
+        if (!data || !validAnswers(data.answers)) { setSharedState('missing'); return }
+        setShared(true)
+        setAnswers(data.answers)
+        setTierOverrides(cleanTierOverrides(data.tier_overrides))
+        setSharedState('none')
+        setStep('results')
+        trackEvent('money_values_shared_view', {})
+      }).catch(() => setSharedState('missing'))
+      return
+    }
     try {
       const saved = JSON.parse(safeGet(STORAGE_KEY) || 'null')
-      if (saved?.answers?.length === QUESTIONS.length) {
+      if (saved?.quizVersion === QUIZ_VERSION && saved?.answers?.length === QUESTIONS.length) {
         setAnswers(saved.answers)
         if (saved.form) setForm(f => ({ ...f, ...saved.form }))
         if (saved.tierOverrides) setTierOverrides(saved.tierOverrides)
+        if (saved.resultId) { setResultId(saved.resultId); setSaveStatus('saved') }
         setHasProfile(!!saved.hasProfile)
         if (saved.answers.every(a => a != null)) setStep('results')
         return
@@ -171,10 +194,57 @@ export default function MoneyValues() {
     [result, hasProfile, income1, profile, tiers],
   )
 
+  // Save for the visitor (this browser) on every results change.
   useEffect(() => {
-    if (step !== 'results') return
-    try { safeSet(STORAGE_KEY, JSON.stringify({ answers, form, tierOverrides, hasProfile })) } catch { /* storage blocked */ }
-  }, [step, answers, form, tierOverrides, hasProfile])
+    if (step !== 'results' || shared || !complete) return
+    try {
+      safeSet(STORAGE_KEY, JSON.stringify({ quizVersion: QUIZ_VERSION, answers, form, tierOverrides, hasProfile, resultId }))
+    } catch { /* storage blocked */ }
+  }, [step, shared, complete, answers, form, tierOverrides, hasProfile, resultId])
+
+  // Save to the server (share link + analytics), debounced so tapping
+  // through tier tags sends one request. Skips identical payloads.
+  useEffect(() => {
+    if (step !== 'results' || shared || !complete) return
+    const payload = { answers, tierOverrides, form: hasProfile ? form : null }
+    const key = JSON.stringify(payload)
+    if (key === lastSaved.current) return
+    const t = setTimeout(() => {
+      setSaveStatus('saving')
+      saveMoneyValues(payload).then(id => {
+        lastSaved.current = key
+        if (id) { setResultId(id); setSaveStatus('saved') } else setSaveStatus('local')
+      }).catch(() => setSaveStatus('error'))
+    }, 1200)
+    return () => clearTimeout(t)
+  }, [step, shared, complete, answers, tierOverrides, hasProfile, form])
+
+  async function copyLink() {
+    const url = shareUrl(resultId)
+    try { await navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 2000) } catch { /* fall back to manual copy from the field */ }
+    trackEvent('money_values_link_copied', {})
+  }
+
+  async function deleteSaved() {
+    if (!window.confirm('Delete your saved results from this browser and our servers?')) return
+    try { await deleteMoneyValues() } catch { /* still clear locally */ }
+    try { safeSet(STORAGE_KEY, '') } catch { /* storage blocked */ }
+    lastSaved.current = ''
+    setResultId(null)
+    setSaveStatus('idle')
+    setAnswers(QUESTIONS.map(() => null))
+    setTierOverrides({})
+    setHasProfile(false)
+    setStep('intro')
+    trackEvent('money_values_deleted', {})
+    window.scrollTo?.({ top: 0 })
+  }
+
+  function leaveShared() {
+    window.history.replaceState(null, '', '/money-values')
+    setShared(false)
+    start()
+  }
 
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
   const top = () => window.scrollTo?.({ top: 0 })
@@ -200,6 +270,7 @@ export default function MoneyValues() {
   }
 
   function cycleTier(key) {
+    if (shared) return
     setTierOverrides(o => ({ ...o, [key]: NEXT_TIER[tiers[key]] }))
   }
 
@@ -215,8 +286,14 @@ export default function MoneyValues() {
 
   // ── Intro ──
   if (step === 'intro') {
+    if (sharedState === 'loading') return shell(<p className="text-[var(--text-muted)]">Loading shared results…</p>)
     return shell(
       <>
+        {sharedState === 'missing' && (
+          <div className="card mb-6 text-sm" style={{ borderColor: '#c98500' }}>
+            That results link has expired or no longer exists. Take the assessment to get your own.
+          </div>
+        )}
         <p className="text-xs font-bold uppercase tracking-wider text-[var(--accent)] mb-3">Beta · Money Values Assessment</p>
         <h1 className="font-display font-extrabold text-white text-3xl sm:text-4xl mb-3">What do you actually love spending on?</h1>
         <p className="text-[var(--text-muted)] text-lg mb-6">
@@ -375,9 +452,16 @@ export default function MoneyValues() {
 
   return shell(
     <>
+      {shared && (
+        <div className="card mb-6 flex flex-wrap items-center justify-between gap-3" style={{ borderColor: 'var(--accent)' }}>
+          <p className="text-sm text-white">You're viewing someone's shared Money Values results.</p>
+          <button type="button" className="btn-primary" onClick={leaveShared}>Find your own →</button>
+        </div>
+      )}
+
       {/* Archetype */}
       <div className="card mb-6" style={{ borderColor: 'var(--accent)' }}>
-        <p className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-2">Your money personality</p>
+        <p className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-2">{shared ? 'Money personality' : 'Your money personality'}</p>
         <div className="flex items-center gap-4 mb-3">
           <span className="text-5xl">{archetype.emoji}</span>
           <div>
@@ -402,10 +486,10 @@ export default function MoneyValues() {
 
       {/* Values */}
       <div className="card mb-6">
-        <h2 className="font-display font-bold text-white text-xl mb-1">Your spending values</h2>
+        <h2 className="font-display font-bold text-white text-xl mb-1">{shared ? 'Spending values' : 'Your spending values'}</h2>
         <p className="text-sm text-[var(--text-muted)] mb-5">
           Spend big on what you love, keep the middle moderate, and cut hard on the rest.
-          Disagree with a call? Tap a tag to change it{budget ? ' and your budget updates' : ''}.
+          {!shared && <> Disagree with a call? Tap a tag to change it{budget ? ' and your budget updates' : ''}.</>}
         </p>
         <div className="flex flex-col gap-3">
           {ranked.map(c => (
@@ -420,7 +504,7 @@ export default function MoneyValues() {
                   <div className="h-full rounded-full" style={{ width: `${Math.max(3, scores[c.key] * 100)}%`, background: TIER_META[tiers[c.key]].color }} />
                 </div>
               </div>
-              <TierChip tier={tiers[c.key]} onClick={() => cycleTier(c.key)} />
+              <TierChip tier={tiers[c.key]} onClick={shared ? undefined : () => cycleTier(c.key)} />
             </div>
           ))}
         </div>
@@ -434,7 +518,7 @@ export default function MoneyValues() {
       </div>
 
       {/* Budget */}
-      {budget ? (
+      {shared ? null : budget ? (
         <>
           <div className="card mb-6">
             <h2 className="font-display font-bold text-white text-xl mb-1">Your values-based budget</h2>
@@ -516,10 +600,34 @@ export default function MoneyValues() {
         </div>
       )}
 
+      {!shared && (
+        <div className="card mb-6">
+          <p className="text-white font-bold mb-1">
+            {saveStatus === 'saved' ? '✓ Your results are saved' : saveStatus === 'saving' ? 'Saving your results…' : 'Your results are saved on this device'}
+          </p>
+          <p className="text-sm text-[var(--text-muted)] mb-3">
+            {resultId
+              ? 'Come back any time on this browser, or use your link to open them on another device or share them. Shared links show your personality and values, never your income or budget.'
+              : saveStatus === 'error'
+                ? "We couldn't reach our server, so your results are only saved in this browser for now."
+                : 'Come back any time on this browser to pick up where you left off.'}
+          </p>
+          {resultId && (
+            <div className="flex gap-2">
+              <input className="input-field flex-1 min-w-0 text-sm" readOnly value={shareUrl(resultId)}
+                onFocus={e => e.target.select()} aria-label="Link to your results" />
+              <button type="button" className="btn-primary shrink-0" onClick={copyLink}>{copied ? 'Copied ✓' : 'Copy link'}</button>
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="flex flex-wrap gap-3 items-center">
-        {budget && <button type="button" className="text-sm text-[var(--text-muted)] hover:text-white" onClick={() => { setStep('profile'); top() }}>Edit my profile</button>}
-        <button type="button" className="text-sm text-[var(--text-muted)] hover:text-white" onClick={() => setTierOverrides({})}>Reset tags</button>
-        <button type="button" className="text-sm text-[var(--text-muted)] hover:text-white" onClick={start}>Retake the assessment</button>
+        {shared && <button type="button" className="text-sm text-[var(--text-muted)] hover:text-white" onClick={leaveShared}>Take the assessment yourself</button>}
+        {!shared && budget && <button type="button" className="text-sm text-[var(--text-muted)] hover:text-white" onClick={() => { setStep('profile'); top() }}>Edit my profile</button>}
+        {!shared && <button type="button" className="text-sm text-[var(--text-muted)] hover:text-white" onClick={() => setTierOverrides({})}>Reset tags</button>}
+        {!shared && <button type="button" className="text-sm text-[var(--text-muted)] hover:text-white" onClick={start}>Retake the assessment</button>}
+        {!shared && <button type="button" className="text-sm text-[var(--text-muted)] hover:text-white" onClick={deleteSaved}>Delete my saved results</button>}
       </div>
       <p className="text-xs text-[var(--text-muted)] mt-6">
         Your personality type is for self-reflection, not a clinical or validated psychometric result. Budgets use

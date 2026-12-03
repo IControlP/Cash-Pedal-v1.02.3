@@ -4,6 +4,7 @@ import { useSubscription } from '../hooks/useSubscription'
 
 const navLinks = [
   { to: '/lifestyle', label: 'Lifestyle' },
+  { to: '/money-values', label: 'Money Values' },
   { to: '/tco', label: 'TCO Calculator' },
   { to: '/compare', label: 'Compare' },
   { to: '/salary', label: 'Salary Check' },

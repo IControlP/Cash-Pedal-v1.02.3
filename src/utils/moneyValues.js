@@ -9,6 +9,35 @@
 import {
   QUESTIONS, CATEGORIES, CATEGORY_KEYS, DIMENSIONS, ARCHETYPES,
 } from '../data/moneyValuesQuiz.js'
+
+// Coarse household-income bands: the only form income ever leaves the browser in.
+export const INCOME_BANDS = [
+  [35000, 'under-35k'], [50000, '35-50k'], [75000, '50-75k'], [100000, '75-100k'],
+  [150000, '100-150k'], [250000, '150-250k'], [Infinity, '250k-plus'],
+]
+export function incomeBand(total) {
+  const n = Number(total) || 0
+  if (n <= 0) return null
+  return INCOME_BANDS.find(([top]) => n < top)[1]
+}
+export const TIERS = ['love', 'like', 'cut']
+
+// Validate an answers array against the current question bank.
+export function validAnswers(answers) {
+  return Array.isArray(answers) && answers.length === QUESTIONS.length && answers.every((a, i) => {
+    const q = QUESTIONS[i]
+    return Number.isInteger(a) && (q.type === 'likert' ? a >= 1 && a <= 5 : a >= 0 && a < q.options.length)
+  })
+}
+
+// Keep only known category keys with a known tier.
+export function cleanTierOverrides(o) {
+  const out = {}
+  if (o && typeof o === 'object') {
+    for (const k of CATEGORY_KEYS) if (TIERS.includes(o[k])) out[k] = o[k]
+  }
+  return out
+}
 import { computeLifestyle, locationFor, DEFAULT_PRIORITIES } from './lifestyle.js'
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))

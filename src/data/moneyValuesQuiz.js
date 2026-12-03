@@ -13,6 +13,11 @@
 //            in proportion to (answer − 3) / 2, so "neutral" moves nothing.
 //   choice — pick one option; its weights and dims are applied in full.
 
+// Bump when questions are added, removed or reordered: saved answers are
+// stored by position, so the server rejects (and the page discards) answers
+// recorded against a different version.
+export const QUIZ_VERSION = 1
+
 // ── Spending categories ────────────────────────────────────────────────────
 // `discretionary` categories share the Lifestyle pillar. `car` is funded from
 // Foundation (transport) and `security` is the Cushion pillar — both are driven

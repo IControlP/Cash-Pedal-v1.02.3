@@ -123,6 +123,10 @@ Express hardening in place: `helmet`, `compression`, `express-rate-limit` (a gen
 | `POST /api/track-usage` | First-party usage events (allowlisted feature/gate values, anonymized IP) |
 | `POST /api/track-search` | Record a vehicle search (make/model + optional state) for market analytics |
 | `POST /api/track-calculation` | Record a completed TCO calculation snapshot (make/model/year plus user-entered asking price, mileage, financing terms; location coarsened to state + zip3) |
+| `POST /api/money-values` | Save a Money Values Assessment result — upserts one row per session in `money_values_results`, re-scored server-side from raw answers; returns the share code `result_id` |
+| `GET /api/money-values/:resultId` | Public read of a shared result by share code — answers + tag overrides only (no session id, no profile) |
+| `POST /api/money-values/delete` | Visitor-initiated deletion of their saved result (by session UUID) |
+| `GET /api/insights/money-values` | **Protected** (`x-api-key`) aggregate spending-values export: archetype mix, per-category avg score / love / cut rates, by income band and state; cells under 5 respondents suppressed |
 | `GET /api/market-analytics` | Public aggregate rankings — top vehicles nationally and by state (`?state=CA`) |
 | `GET /api/insights/market` | **Protected** full per-state insights export (requires `x-api-key`) — the sellable dataset |
 | `GET /api/reliability/:make/:model/:year` | NHTSA recall/complaint proxy, cached 7 days in `nhtsa_cache`; degrades gracefully on NHTSA timeout |
@@ -141,6 +145,10 @@ Express hardening in place: `helmet`, `compression`, `express-rate-limit` (a gen
 
 `POST /api/track-calculation` is fired (via `src/utils/calculationTracking.js`) when the `calculator_completed` GA4 event fires in the TCO tools, and again (debounced ~2s) whenever the visitor personalizes values afterward — the post-results personalize panel is where the valuable numbers get entered. The `calculation_snapshots` table keeps **one row per session+vehicle** (unique on `session_id + make + model + year`, upserted via `ON CONFLICT`): make/model/year/segment plus the numbers the user actually entered — asking price, odometer mileage, financing terms (term/APR/down payment), and listing type (dealer vs. private party). `updated_at` marks how fresh the row is (later passes refresh it in place; `COALESCE` keeps previously captured values when a later pass sends null), and the 365-day retention sweep keys on `updated_at` so recently refreshed rows survive. Values left at their pre-filled defaults are sent as `null` so model estimates never pollute the dataset. Same hygiene as `vehicle_searches`: session UUID only, make/model validated against the vehicle database, out-of-range numbers nulled server-side, and location stored coarse — 2-letter state plus the first 3 zip digits (a full 5-digit zip is never persisted). Silent collection only for now — not yet surfaced in `/market` or `/api/insights/market`.
 
+### Money Values results
+
+`/money-values` saves each result twice: in `localStorage` (`cp_money_values`, so a returning visitor lands on their results) and, debounced ~1.2s after any change on the results screen, via `POST /api/money-values` (`src/utils/moneyValuesSync.js`). The `money_values_results` table keeps **one row per session** (a retake or re-tag overwrites it and keeps the same 12-char `result_id`, so a visitor's share link `/money-values?r=<result_id>` always shows their latest result). The server validates answers against `QUIZ_VERSION` + the question bank and recomputes scores/archetype itself. Profile data is coarse: state, age range, household type, child count and an **income band** (`INCOME_BANDS` in `src/utils/moneyValues.js`); raw income, debt and city never leave the browser, and later profile-less saves `COALESCE` over earlier values. Shared links render read-only without the budget. Same 365-day retention as the other analytics tables. **Bump `QUIZ_VERSION` whenever questions are added, removed or reordered** — answers are stored by position, so old saves are then rejected (410 on share links) rather than mis-scored.
+
 ### Environment variables
 
 Required in production:
@@ -152,7 +160,7 @@ Required in production:
 - `IP_HMAC_SECRET` — HMAC key for anonymized device tracking; without it device limits are not enforced (server warns at boot)
 
 Optional (each feature degrades to a logged no-op or static fallback without its key):
-- `INSIGHTS_API_KEY` — unlocks the `/api/insights/market` sellable export
+- `INSIGHTS_API_KEY` — unlocks the `/api/insights/market` and `/api/insights/money-values` exports
 - `PROMO_CODES` — comma-separated promo codes granting unlimited, permanent Pro access (exact match)
 - `BETA_PROMO_CODE` — overrides the capped beta promo code (default `BETAPEDAL50`, case-insensitive). Server-enforced via the `promo_redemptions` table: max 50 distinct browsers ever, each grant expiring 30 days after redemption
 - `PRO_USER_EMAILS` — comma-separated emails that bypass all subscription and device checks

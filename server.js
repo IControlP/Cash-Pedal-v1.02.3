@@ -9,6 +9,9 @@ import helmet from 'helmet'
 import rateLimit from 'express-rate-limit'
 import compression from 'compression'
 import { registerAiSearchRoutes, createSpaHandler, refreshPageVersions } from './ai-search.js'
+import { assess, validAnswers, cleanTierOverrides, INCOME_BANDS } from './src/utils/moneyValues.js'
+import { QUIZ_VERSION as MONEY_VALUES_QUIZ_VERSION, CATEGORY_KEYS as MONEY_VALUES_CATEGORIES } from './src/data/moneyValuesQuiz.js'
+import { AGE_RANGES } from './src/utils/lifestyle.js'
 
 const { Pool } = pg
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -869,6 +872,40 @@ async function initTables() {
         ON calculation_snapshots(session_id, make, model, COALESCE(year, 0))
     `)
 
+    // ── Money Values Assessment results ───────────────
+    // One row per browser session (a retake overwrites it, keeping the same
+    // share code). Pseudonymous like vehicle_searches: session UUID only, no
+    // email/IP. Scores/archetype are recomputed server-side from the raw
+    // answers, never trusted from the client. Profile is coarse: state, age
+    // range, household type, child count and an income BAND — raw income,
+    // debt and city never leave the browser.
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS money_values_results (
+        id             SERIAL PRIMARY KEY,
+        result_id      VARCHAR(16) NOT NULL UNIQUE,
+        session_id     VARCHAR(36) NOT NULL UNIQUE,
+        quiz_version   SMALLINT    NOT NULL,
+        answers        JSONB       NOT NULL,
+        tier_overrides JSONB       NOT NULL DEFAULT '{}'::jsonb,
+        archetype      VARCHAR(4)  NOT NULL,
+        dims           JSONB       NOT NULL,
+        scores         JSONB       NOT NULL,
+        tiers          JSONB       NOT NULL,
+        top_category   VARCHAR(20),
+        state          VARCHAR(2),
+        age_range      VARCHAR(8),
+        household      VARCHAR(8),
+        children       SMALLINT,
+        income_band    VARCHAR(12),
+        created_at     TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+        updated_at     TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+      )
+    `)
+    await client.query(`
+      CREATE INDEX IF NOT EXISTS idx_money_values_results_updated
+        ON money_values_results(updated_at)
+    `)
+
     // ── NHTSA reliability cache ───────────────────────
     // Caches recall + complaint summaries from NHTSA's public API for 7 days.
     // Keyed by "make|model|year"; stale rows are pruned in the daily sweep.
@@ -1045,6 +1082,11 @@ async function initTables() {
     // keyed on updated_at so recently refreshed rows aren't purged as stale.
     await client.query(`
       DELETE FROM calculation_snapshots
+      WHERE updated_at < NOW() - INTERVAL '${MARKET_RETENTION_DAYS} days'
+    `)
+    // Money values results are pseudonymous analytics — same retention.
+    await client.query(`
+      DELETE FROM money_values_results
       WHERE updated_at < NOW() - INTERVAL '${MARKET_RETENTION_DAYS} days'
     `)
     // Stale device slots (no login in 30 days) are cleaned per-request already,
@@ -1467,9 +1509,12 @@ app.get('/api/market-analytics', async (req, res) => {
 // Protected by the INSIGHTS_API_KEY header. Returns the complete per-state
 // ranking breakdown — the dataset that can be licensed to dealers, lenders,
 // and market researchers. Not exposed to the public /market page.
-app.get('/api/insights/market', async (req, res) => {
+// Shared x-api-key gate for the /api/insights/* exports. Sends the error
+// response and returns false when the caller isn't authorized.
+function requireInsightsKey(req, res) {
   if (!INSIGHTS_API_KEY) {
-    return res.status(503).json({ error: 'Insights export not configured' })
+    res.status(503).json({ error: 'Insights export not configured' })
+    return false
   }
   const provided = req.get('x-api-key') || ''
   // Constant-time comparison to avoid leaking the key via timing.
@@ -1477,8 +1522,14 @@ app.get('/api/insights/market', async (req, res) => {
     crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(INSIGHTS_API_KEY))
   if (!ok) {
     console.warn(`[insights] unauthorized attempt — IP: ${anonymizeIp(req.ip)}`)
-    return res.status(401).json({ error: 'Unauthorized' })
+    res.status(401).json({ error: 'Unauthorized' })
+    return false
   }
+  return true
+}
+
+app.get('/api/insights/market', async (req, res) => {
+  if (!requireInsightsKey(req, res)) return
   if (!pool) return res.status(503).json({ error: 'DB not configured' })
 
   const windowDays = Math.min(Math.max(parseInt(req.query.windowDays, 10) || MARKET_WINDOW_DAYS, 1), MARKET_RETENTION_DAYS)
@@ -1550,6 +1601,171 @@ app.get('/api/insights/market', async (req, res) => {
     })
   } catch (err) {
     console.error('[insights] DB error:', err.message)
+    res.status(500).json({ error: 'Internal server error' })
+  }
+})
+
+// ── API: Money Values Assessment results ──────────────
+// Save (upsert per session), read back by share code, and delete. Raw
+// answers are validated against the current question bank and re-scored
+// here so the analytics table never holds client-computed numbers.
+const MV_RESULT_ID_RE = /^[A-Za-z0-9_-]{12}$/
+const MV_INCOME_BANDS = new Set(INCOME_BANDS.map(([, label]) => label))
+
+app.post('/api/money-values', async (req, res) => {
+  const { session_id, quiz_version, answers, tier_overrides, profile } = req.body || {}
+  if (!isValidUUID(session_id)) {
+    return res.status(400).json({ success: false, error: 'Invalid session_id format' })
+  }
+  if (quiz_version !== MONEY_VALUES_QUIZ_VERSION || !validAnswers(answers)) {
+    return res.status(400).json({ success: false, error: 'Answers do not match the current assessment' })
+  }
+  const overrides = cleanTierOverrides(tier_overrides)
+  const r = assess(answers)
+  const tiers = { ...r.tiers, ...overrides }
+  const round3 = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Math.round(v * 1000) / 1000]))
+
+  // Coarse profile only; anything unrecognized is stored as null.
+  const p = profile && typeof profile === 'object' ? profile : {}
+  const state = typeof p.state === 'string' && US_STATES.has(p.state.toUpperCase()) ? p.state.toUpperCase() : null
+  const ageRange = AGE_RANGES.includes(p.age_range) ? p.age_range : null
+  const household = p.household === 'single' || p.household === 'couple' ? p.household : null
+  const children = Number.isInteger(p.children) && p.children >= 0 && p.children <= 3 ? p.children : null
+  const incomeBandVal = MV_INCOME_BANDS.has(p.income_band) ? p.income_band : null
+
+  if (!pool) return res.json({ success: true, storage: 'none', result_id: null })
+
+  try {
+    const resultId = crypto.randomBytes(9).toString('base64url') // 12 chars, unguessable share code
+    // A retake overwrites the row but keeps its share code. Profile fields use
+    // COALESCE so a later "skip the profile" save doesn't erase earlier ones.
+    const { rows } = await pool.query(
+      `INSERT INTO money_values_results
+         (result_id, session_id, quiz_version, answers, tier_overrides, archetype, dims, scores, tiers,
+          top_category, state, age_range, household, children, income_band)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+       ON CONFLICT (session_id) DO UPDATE SET
+         quiz_version   = EXCLUDED.quiz_version,
+         answers        = EXCLUDED.answers,
+         tier_overrides = EXCLUDED.tier_overrides,
+         archetype      = EXCLUDED.archetype,
+         dims           = EXCLUDED.dims,
+         scores         = EXCLUDED.scores,
+         tiers          = EXCLUDED.tiers,
+         top_category   = EXCLUDED.top_category,
+         state          = COALESCE(EXCLUDED.state, money_values_results.state),
+         age_range      = COALESCE(EXCLUDED.age_range, money_values_results.age_range),
+         household      = COALESCE(EXCLUDED.household, money_values_results.household),
+         children       = COALESCE(EXCLUDED.children, money_values_results.children),
+         income_band    = COALESCE(EXCLUDED.income_band, money_values_results.income_band),
+         updated_at     = CURRENT_TIMESTAMP
+       RETURNING result_id`,
+      [resultId, session_id, MONEY_VALUES_QUIZ_VERSION, JSON.stringify(answers), JSON.stringify(overrides),
+       r.archetype.code, JSON.stringify(round3(r.dims)), JSON.stringify(round3(r.scores)), JSON.stringify(tiers),
+       r.ranked[0]?.key ?? null, state, ageRange, household, children, incomeBandVal]
+    )
+    res.json({ success: true, result_id: rows[0].result_id })
+  } catch (err) {
+    console.error('[money-values] save error:', err.message)
+    res.status(500).json({ success: false, error: 'Internal server error' })
+  }
+})
+
+// Public read by share code: answers + tag overrides only (the page re-scores
+// them). Never returns the session id or any profile field.
+app.get('/api/money-values/:resultId', async (req, res) => {
+  const { resultId } = req.params
+  if (!MV_RESULT_ID_RE.test(resultId)) return res.status(404).json({ error: 'Not found' })
+  if (!pool) return res.status(404).json({ error: 'Not found' })
+  try {
+    const { rows } = await pool.query(
+      `SELECT quiz_version, answers, tier_overrides, updated_at
+       FROM money_values_results WHERE result_id = $1`, [resultId]
+    )
+    if (!rows.length) return res.status(404).json({ error: 'Not found' })
+    const row = rows[0]
+    if (row.quiz_version !== MONEY_VALUES_QUIZ_VERSION) return res.status(410).json({ error: 'Result is from an older version of the assessment' })
+    res.json({ answers: row.answers, tier_overrides: row.tier_overrides, saved_at: row.updated_at })
+  } catch (err) {
+    console.error('[money-values] read error:', err.message)
+    res.status(500).json({ error: 'Internal server error' })
+  }
+})
+
+// Visitor-initiated erasure of their saved result (keyed by session UUID).
+app.post('/api/money-values/delete', async (req, res) => {
+  const { session_id } = req.body || {}
+  if (!isValidUUID(session_id)) return res.status(400).json({ success: false, error: 'Invalid session_id format' })
+  if (!pool) return res.json({ success: true })
+  try {
+    await pool.query('DELETE FROM money_values_results WHERE session_id = $1', [session_id])
+    res.json({ success: true })
+  } catch (err) {
+    console.error('[money-values] delete error:', err.message)
+    res.status(500).json({ success: false, error: 'Internal server error' })
+  }
+})
+
+// ── API: Money values insights export (protected) ─────
+// Aggregate spending-values data: archetype mix, per-category average score
+// and love/cut rates, overall and by income band and state. Groups smaller
+// than MV_MIN_CELL respondents are suppressed so no breakdown can single out
+// an individual.
+const MV_MIN_CELL = 5
+app.get('/api/insights/money-values', async (req, res) => {
+  if (!requireInsightsKey(req, res)) return
+  if (!pool) return res.status(503).json({ error: 'DB not configured' })
+  const windowDays = Math.min(Math.max(parseInt(req.query.windowDays, 10) || MARKET_RETENTION_DAYS, 1), MARKET_RETENTION_DAYS)
+  const win = `NOW() - INTERVAL '${windowDays} days'`
+  // Per-category stats, optionally grouped by one coarse profile column.
+  const categoryStats = groupCol => pool.query(
+    `SELECT ${groupCol ? `${groupCol} AS grp,` : ''} k AS category,
+            COUNT(*)::int AS n,
+            ROUND(AVG((m.scores->>k)::numeric), 3)::float AS avg_score,
+            ROUND(AVG(CASE WHEN m.tiers->>k = 'love' THEN 1 ELSE 0 END), 3)::float AS love_rate,
+            ROUND(AVG(CASE WHEN m.tiers->>k = 'cut'  THEN 1 ELSE 0 END), 3)::float AS cut_rate
+     FROM money_values_results m, unnest($1::text[]) AS k
+     WHERE m.updated_at > ${win} ${groupCol ? `AND ${groupCol} IS NOT NULL` : ''}
+     GROUP BY ${groupCol ? 'grp, ' : ''}k`,
+    [MONEY_VALUES_CATEGORIES]
+  )
+  const nest = rows => {
+    const out = {}
+    for (const r of rows) {
+      if (r.n < MV_MIN_CELL) continue
+      const g = (out[r.grp] ||= { respondents: r.n, categories: {} })
+      g.categories[r.category] = { avgScore: r.avg_score, loveRate: r.love_rate, cutRate: r.cut_rate }
+    }
+    return out
+  }
+  try {
+    const [total, archetypes, overall, byBand, byState, byStateArch] = await Promise.all([
+      pool.query(`SELECT COUNT(*)::int AS n FROM money_values_results WHERE updated_at > ${win}`),
+      pool.query(`SELECT archetype, COUNT(*)::int AS n FROM money_values_results WHERE updated_at > ${win} GROUP BY archetype ORDER BY n DESC`),
+      categoryStats(null),
+      categoryStats('income_band'),
+      categoryStats('state'),
+      pool.query(`SELECT state, archetype, COUNT(*)::int AS n FROM money_values_results
+                  WHERE updated_at > ${win} AND state IS NOT NULL GROUP BY state, archetype`),
+    ])
+    const states = nest(byState.rows)
+    for (const r of byStateArch.rows) {
+      if (!states[r.state] || r.n < MV_MIN_CELL) continue
+      ;(states[r.state].archetypes ||= {})[r.archetype] = r.n
+    }
+    res.json({
+      generatedAt: new Date().toISOString(),
+      windowDays,
+      quizVersion: MONEY_VALUES_QUIZ_VERSION,
+      minCellSize: MV_MIN_CELL,
+      respondents: total.rows[0].n,
+      archetypes: archetypes.rows.filter(r => r.n >= MV_MIN_CELL),
+      categories: Object.fromEntries(overall.rows.map(r => [r.category, { avgScore: r.avg_score, loveRate: r.love_rate, cutRate: r.cut_rate }])),
+      byIncomeBand: nest(byBand.rows),
+      byState: states,
+    })
+  } catch (err) {
+    console.error('[insights/money-values] DB error:', err.message)
     res.status(500).json({ error: 'Internal server error' })
   }
 })
@@ -2657,6 +2873,7 @@ async function runRetentionSweep() {
     await pool.query(`DELETE FROM bonus_credits WHERE updated_at < NOW() - INTERVAL '365 days'`)
     await pool.query(`DELETE FROM vehicle_searches WHERE created_at < NOW() - INTERVAL '${MARKET_RETENTION_DAYS} days'`)
     await pool.query(`DELETE FROM calculation_snapshots WHERE updated_at < NOW() - INTERVAL '${MARKET_RETENTION_DAYS} days'`)
+    await pool.query(`DELETE FROM money_values_results WHERE updated_at < NOW() - INTERVAL '${MARKET_RETENTION_DAYS} days'`)
     await pool.query(`DELETE FROM subscriber_devices WHERE last_seen < NOW() - INTERVAL '${DEVICE_EXPIRY_DAYS} days'`)
     await pool.query(`DELETE FROM market_value_cache WHERE fetched_at < NOW() - INTERVAL '${MARKET_VALUE_MAX_DAYS} days'`)
     await pool.query(`DELETE FROM nhtsa_cache WHERE fetched_at < NOW() - INTERVAL '30 days'`)

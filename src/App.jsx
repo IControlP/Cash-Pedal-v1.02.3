@@ -31,6 +31,7 @@ const BlogPost               = lazy(() => import('./pages/BlogPost'))
 const NotFound               = lazy(() => import('./pages/NotFound'))
 const MarketAnalytics        = lazy(() => import('./pages/MarketAnalytics'))
 const Guide                  = lazy(() => import('./pages/Guide'))
+const MoneyValues            = lazy(() => import('./pages/MoneyValues'))
 
 // Full-screen blank while a page chunk loads — no spinner avoids CLS.
 const PageFallback = () => (
@@ -63,6 +64,7 @@ export default function App() {
           <Routes>
             <Route path="/"           element={<Landing />} />
             <Route path="/lifestyle"  element={<LifestyleCalculator />} />
+            <Route path="/money-values" element={<MoneyValues />} />
             <Route path="/tco"        element={<TCOFlow />} />
             <Route path="/tco-full"   element={<TCOCalculator />} />
             <Route path="/survey"     element={<CarSurvey />} />

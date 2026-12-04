@@ -7,14 +7,14 @@ import { safeGet, safeSet } from '../utils/safeStorage'
 import { AGE_RANGES, AREA_TYPES, areaRow, hasArea } from '../utils/lifestyle.js'
 import { STATE_LIST } from '../data/lifestyleSurvey'
 import { QUESTIONS, DIMENSIONS, LIKERT_LABELS, CATEGORIES, QUIZ_VERSION } from '../data/moneyValuesQuiz.js'
-import { assess, valuesBudget, validAnswers, cleanTierOverrides, lifestylePriorities } from '../utils/moneyValues.js'
+import { assess, valuesBudget, validAnswers, cleanTierOverrides, valuesPriorities } from '../utils/moneyValues.js'
+import { MONEY_VALUES_STORAGE_KEY as STORAGE_KEY } from '../utils/moneyValuesSaved'
 import { sendToLifestyle } from '../utils/lifestyleHandoff'
 import { nearestSalaryLevel, salaryGuidePath } from '../data/guideLevels.js'
 import { saveMoneyValues, fetchSharedMoneyValues, deleteMoneyValues, shareUrl } from '../utils/moneyValuesSync'
 
 const usd = n => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(n)
 const pct = n => `${Math.round(n * 100)}%`
-const STORAGE_KEY = 'cp_money_values'
 const LIFESTYLE_KEY = 'cp_lifestyle_profile'
 
 const DEFAULT_FORM = { married: false, income1: '', income2: '', age: '25-34', state: 'TX', city: '', children: 0, debt: '' }
@@ -386,14 +386,13 @@ export default function MoneyValues() {
 
   // Hand the profile + values-based priorities to the Lifestyle calculator.
   function openLifestyle() {
-    const pr = lifestylePriorities(result.scores, tiers, profile)
-    const priorities = Object.fromEntries(Object.entries(pr).map(([k, v]) => [k, Math.min(5, Math.max(1, Math.round(v)))]))
+    const priorities = valuesPriorities(result.scores, tiers, profile)
     const form2 = hasProfile ? {
       married: form.married, income1: form.income1, income2: form.married ? form.income2 : '',
       age: form.age, state: form.state, city: form.city, children: form.children, debt: form.debt,
     } : {}
     trackEvent('money_values_next_step', { tool: 'lifestyle', with_profile: hasProfile })
-    navigate(sendToLifestyle({ source: 'money-values', form: form2, priorities }))
+    navigate(sendToLifestyle({ source: 'money-values', form: form2, priorities, values: { answers, tierOverrides } }))
   }
 
   function cycleTier(key) {

@@ -7,9 +7,11 @@ import { safeGet, safeSet } from './safeStorage'
 const KEY = 'cp_lifestyle_handoff'
 const MAX_AGE_MS = 60 * 60 * 1000
 
-// form: lifestyle-calculator form fields; priorities: 1–5 per PRIORITY_KEYS.
-export function sendToLifestyle({ source, form, priorities }) {
-  try { safeSet(KEY, JSON.stringify({ source, form, priorities, at: Date.now() })) } catch { /* storage blocked */ }
+// form: lifestyle-calculator form fields; priorities: 1–5 per PRIORITY_KEYS;
+// values (optional): { answers, tierOverrides } of a Money Values result, so
+// the calculator can split the Lifestyle pillar by the visitor's values.
+export function sendToLifestyle({ source, form, priorities, values = null }) {
+  try { safeSet(KEY, JSON.stringify({ source, form, priorities, values, at: Date.now() })) } catch { /* storage blocked */ }
   return `/lifestyle?from=${encodeURIComponent(source)}`
 }
 

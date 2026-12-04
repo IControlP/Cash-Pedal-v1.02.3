@@ -160,11 +160,19 @@ function unitFor(cat, monthly, ctx) {
   return { value: Math.round(n * 10) / 10, money: false, label: u.label + (u.perPerson && ctx.household > 1 ? ' (for the household)' : '') }
 }
 
-// profile: same shape as computeLifestyle() (incomes, state, age, married,
-// children, childrenUnder6, roommates, debtMonthly, savedForHome, city?).
-export function valuesBudget(profile, scores, tiers) {
-  const priorities = lifestylePriorities(scores, tiers, profile)
-  const r = computeLifestyle(profile, priorities)
+// Whole-number priorities (1–5), the scale the lifestyle calculator's sliders
+// use. Both pages compute from these so their numbers match exactly.
+export function roundPriorities(p) {
+  return Object.fromEntries(Object.entries(p).map(([k, v]) => [k, clamp(Math.round(v), 1, 5)]))
+}
+export function valuesPriorities(scores, tiers, profile = {}) {
+  return roundPriorities(lifestylePriorities(scores, tiers, profile))
+}
+
+// Re-split a computed lifestyle result's Lifestyle pillar across the
+// discretionary value categories (used by the Money Values page and by the
+// lifestyle calculator when it's linked to a Money Values result).
+export function splitLifestyle(r, profile, scores, tiers) {
   const loc = locationFor(profile)
   const ctx = {
     svcIdx: loc.rpp.other / 100,
@@ -186,6 +194,15 @@ export function valuesBudget(profile, scores, tiers) {
   }).sort((a, b) => b.amount - a.amount)
 
   const freedByCuts = spending.filter(s => s.tier === 'cut').reduce((a, s) => a + Math.max(0, -s.delta), 0)
+  return { pool: Math.round(pool), spending, freedByCuts: Math.round(freedByCuts) }
+}
+
+// profile: same shape as computeLifestyle() (incomes, state, age, married,
+// children, childrenUnder6, roommates, debtMonthly, savedForHome, city?).
+export function valuesBudget(profile, scores, tiers) {
+  const priorities = valuesPriorities(scores, tiers, profile)
+  const r = computeLifestyle(profile, priorities)
+  const { pool, spending, freedByCuts } = splitLifestyle(r, profile, scores, tiers)
   const take = Math.max(1, r.tax.monthly)
 
   return {
@@ -201,10 +218,18 @@ export function valuesBudget(profile, scores, tiers) {
       futurePct: r.pillars.cushion / take,
     },
     spending,
-    freedByCuts: Math.round(freedByCuts),
+    freedByCuts,
     car: r.car,
     cushion: r.cushion,
   }
+}
+
+// A saved/shared result (answers + tag overrides) → scores, archetype and the
+// final tiers. Null when the answers don't match the current question bank.
+export function valuesFromAnswers(answers, tierOverrides) {
+  if (!validAnswers(answers)) return null
+  const a = assess(answers)
+  return { ...a, tiers: { ...a.tiers, ...cleanTierOverrides(tierOverrides) } }
 }
 
 // Convenience: everything the results page needs in one call.

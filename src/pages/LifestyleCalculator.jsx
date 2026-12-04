@@ -10,6 +10,8 @@ import {
   AREA_TYPES, areaRow, hasArea,
 } from '../utils/lifestyle.js'
 import { takeLifestyleHandoff } from '../utils/lifestyleHandoff'
+import { loadSavedMoneyValues } from '../utils/moneyValuesSaved'
+import { valuesFromAnswers, valuesPriorities, splitLifestyle } from '../utils/moneyValues.js'
 import { priorityQuestions, STATE_LIST, LIFE_STAGES, PILLAR_COLORS } from '../data/lifestyleSurvey'
 import { CostCenterChart, ScenarioChart } from '../components/CostCenterChart'
 
@@ -38,6 +40,13 @@ function CitySelect({ state, value, onChange, cities }) {
 
 const usd = n => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(n)
 const STORAGE_KEY = 'cp_lifestyle_profile'
+
+// Money Values tiers as shown on this page's values-based spending list.
+const VALUE_TIER = {
+  love: { label: 'Spend big', color: 'var(--accent)', bg: 'var(--accent-muted)' },
+  like: { label: 'Moderate', color: '#3987e5', bg: 'rgba(57,135,229,0.14)' },
+  cut:  { label: 'Minimum', color: 'var(--text-muted)', bg: 'rgba(255,255,255,0.05)' },
+}
 
 const DEFAULT_FORM = {
   married: false, income1: '', income2: '', age: '25-34', state: 'TX',
@@ -149,6 +158,11 @@ export default function LifestyleCalculator() {
   // Set when arriving from another tool with priorities already chosen: the
   // banner says so, and the priorities survey is skipped.
   const [handoffFrom, setHandoffFrom] = useState(null)
+  // Linked Money Values result ({ archetype, scores, tiers, ranked }): when set,
+  // results are tailored to it — the Lifestyle pillar is split by the visitor's
+  // values instead of the generic dining / travel / fun split.
+  const [mv, setMv] = useState(null)
+  const [savedMv, setSavedMv] = useState(null) // this browser's saved result, offered on the first screen
 
   useEffect(() => {
     import('../data/lifestyleCities.json').then(m => {
@@ -164,6 +178,9 @@ export default function LifestyleCalculator() {
       if (saved?.form) setForm(f => ({ ...f, ...saved.form }))
       if (saved?.priorities) setPriorities(p => ({ ...p, ...saved.priorities }))
       if (saved?.stageId) setStageId(saved.stageId)
+      const smv = loadSavedMoneyValues()
+      setSavedMv(smv)
+      if (saved?.valuesLinked && smv) { setMv(smv.values); setHandoffFrom('money-values') }
     } catch { /* ignore corrupt cache */ }
     // Prefill from the landing entry card (?income=75000&state=TX)
     const qs = new URLSearchParams(window.location.search)
@@ -182,12 +199,14 @@ export default function LifestyleCalculator() {
         const intention = LIFE_STAGES.find(x => x.id === 'intention')
         const nextForm = { ...DEFAULT_FORM, ...(h.form || {}) }
         const nextPriorities = { ...DEFAULT_PRIORITIES, ...(h.priorities || {}) }
+        const linked = (h.values && valuesFromAnswers(h.values.answers, h.values.tierOverrides)) || loadSavedMoneyValues()?.values || null
         setForm(nextForm)
         setPriorities(nextPriorities)
         setStageId(intention.id)
         setHandoffFrom('money-values')
+        setMv(linked)
         setStep(Number(nextForm.income1) > 0 ? 'results' : 'profile')
-        try { safeSet(STORAGE_KEY, JSON.stringify({ form: nextForm, priorities: nextPriorities, stageId: intention.id })) } catch { /* storage blocked */ }
+        try { safeSet(STORAGE_KEY, JSON.stringify({ form: nextForm, priorities: nextPriorities, stageId: intention.id, valuesLinked: !!linked })) } catch { /* storage blocked */ }
         trackEvent('lifestyle_handoff_received', { from: 'money-values' })
       }
     }
@@ -231,10 +250,24 @@ export default function LifestyleCalculator() {
 
   const compare = useMemo(() => (result && scenario ? compareScenarios(profile, scenario, priorities) : null), [result, scenario, profile, priorities])
   const needIncome = useMemo(() => (result && stage?.scenario === 'city' && destState ? equivalentIncome(profile, destState, priorities, cityRow(destState, form.destCity)) : null), [result, stage, destState, form.destCity, profile, priorities, cities])
-  const centers = useMemo(() => (result ? costCenters(result) : []), [result])
+  // Lifestyle pillar split by the linked Money Values result (null when unlinked).
+  const valuesSplit = useMemo(() => (result && mv ? splitLifestyle(result, profile, mv.scores, mv.tiers) : null), [result, mv, profile])
+  const centers = useMemo(() => {
+    if (!result) return []
+    const base = costCenters(result)
+    if (!valuesSplit) return base
+    const take = Math.max(1, result.tax.monthly)
+    return [
+      ...base.filter(c => c.pillar !== 'lifestyle'),
+      ...valuesSplit.spending.map(x => ({ key: x.key, label: x.label, pillar: 'lifestyle', amount: x.amount, share: x.amount / take })),
+    ]
+  }, [result, valuesSplit])
   const shifts = useMemo(() => (result && stage?.id === 'intention' ? priorityShifts(profile, priorities) : null), [result, stage, profile, priorities])
 
   function chooseStage(st) {
+    // Taking the standard route: results are no longer tailored to Money Values.
+    setMv(null)
+    setHandoffFrom(null)
     setStageId(st.id)
     setPriorities(st.preset)
     setForm(f => ({ ...f, roommates: st.roommates != null && !f.married && f.children === 0 ? st.roommates : f.roommates }))
@@ -243,8 +276,41 @@ export default function LifestyleCalculator() {
     window.scrollTo?.({ top: 0 })
   }
 
-  function persist() {
-    try { safeSet(STORAGE_KEY, JSON.stringify({ form, priorities, stageId })) } catch { /* storage blocked */ }
+  function persist(over = {}) {
+    try { safeSet(STORAGE_KEY, JSON.stringify({ form, priorities, stageId, valuesLinked: !!mv, ...over })) } catch { /* storage blocked */ }
+  }
+
+  // Build from this browser's saved Money Values result: its profile (if it
+  // has one), values-based priorities, and tailored results.
+  function buildFromSavedValues() {
+    if (!savedMv) return
+    const f = savedMv.hasProfile && savedMv.form ? savedMv.form : {}
+    const nextForm = {
+      ...form,
+      ...(savedMv.hasProfile ? {
+        married: !!f.married, income1: f.income1 ?? '', income2: f.married ? f.income2 ?? '' : '',
+        age: f.age ?? form.age, state: f.state ?? form.state, city: f.city ?? '', children: f.children ?? 0,
+        debt: f.debt ?? '', roommates: 0, under6: '',
+      } : {}),
+    }
+    const nextPriorities = { ...DEFAULT_PRIORITIES, ...valuesPriorities(savedMv.values.scores, savedMv.values.tiers, { children: nextForm.children }) }
+    const intention = LIFE_STAGES.find(x => x.id === 'intention')
+    setForm(nextForm)
+    setPriorities(nextPriorities)
+    setStageId(intention.id)
+    setMv(savedMv.values)
+    setHandoffFrom('money-values')
+    try { safeSet(STORAGE_KEY, JSON.stringify({ form: nextForm, priorities: nextPriorities, stageId: intention.id, valuesLinked: true })) } catch { /* storage blocked */ }
+    trackEvent('lifestyle_values_linked', { with_profile: savedMv.hasProfile })
+    setStep(Number(nextForm.income1) > 0 ? 'results' : 'profile')
+    window.scrollTo?.({ top: 0 })
+  }
+
+  function unlinkValues() {
+    setMv(null)
+    setHandoffFrom(null)
+    persist({ valuesLinked: false })
+    trackEvent('lifestyle_values_unlinked', {})
   }
 
   function goSurvey() {
@@ -282,6 +348,35 @@ export default function LifestyleCalculator() {
       <>
         <h1 className="font-display font-extrabold text-white text-3xl sm:text-4xl mb-3">See the life your income can build</h1>
         <p className="text-[var(--text-muted)] text-lg mb-8">What brings you here? We'll tailor your results to where you are right now.</p>
+        {savedMv ? (
+          <div className="card mb-6" style={{ borderColor: 'var(--accent)' }}>
+            <p className="text-xs font-bold uppercase tracking-wider text-[var(--accent)] mb-2">Your Money Values results</p>
+            <div className="flex items-start gap-3">
+              <span className="text-3xl">{savedMv.values.archetype.emoji}</span>
+              <div className="min-w-0">
+                <p className="text-white font-bold text-lg">{savedMv.values.archetype.name}</p>
+                <p className="text-sm text-[var(--text-muted)]">
+                  {(() => {
+                    const loves = savedMv.values.ranked.filter(c => savedMv.values.tiers[c.key] === 'love').map(c => c.label.toLowerCase())
+                    return loves.length ? `You love ${loves.join(', ')}. ` : ''
+                  })()}
+                  Build your lifestyle from these results: your priorities{savedMv.hasProfile ? ', profile' : ''} and spending split come straight from your values.
+                </p>
+              </div>
+            </div>
+            <button type="button" className="btn-primary w-full sm:w-auto justify-center !whitespace-normal mt-4" onClick={buildFromSavedValues}>
+              Build from my results →
+            </button>
+          </div>
+        ) : (
+          <Link to="/money-values" className="card mb-6 flex items-start gap-3 transition-colors [@media(hover:hover)]:hover:border-[var(--accent)]">
+            <span className="text-2xl">🧠</span>
+            <span>
+              <span className="block text-white font-semibold">New: find what you love spending on →</span>
+              <span className="block text-sm text-[var(--text-muted)]">Take the 4-minute Money Values assessment and we'll tailor these results to your values.</span>
+            </span>
+          </Link>
+        )}
         <div className="grid gap-3">
           {LIFE_STAGES.map(st => (
             <button key={st.id} type="button" onClick={() => chooseStage(st)}
@@ -457,11 +552,16 @@ export default function LifestyleCalculator() {
   const typeLabel = t => r.neighborhoods.find(n => n.type === t)?.label ?? ''
   return shell(
     <>
-      {handoffFrom === 'money-values' && (
+      {mv && (
         <div className="card mb-6 text-sm" style={{ borderColor: 'var(--accent)' }}>
-          <span className="text-white font-semibold">Built from your Money Values results. </span>
-          <span className="text-[var(--text-muted)]">Your profile and priorities came straight over. Adjust them below to see how your life shifts.</span>{' '}
-          <Link to="/money-values" className="text-[var(--accent)] font-semibold whitespace-nowrap">← Back to my values</Link>
+          <p className="text-white font-semibold mb-1">{mv.archetype.emoji} Tailored to your Money Values results: {mv.archetype.name}</p>
+          <p className="text-[var(--text-muted)]">
+            Your priorities and lifestyle spending follow what you value. Adjust the sliders below to explore, or retake the assessment and come back.
+          </p>
+          <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2">
+            <Link to="/money-values" className="text-[var(--accent)] font-semibold">← Back to my values</Link>
+            <button type="button" className="text-[var(--text-muted)] hover:text-white" onClick={unlinkValues}>Show standard results instead</button>
+          </div>
         </div>
       )}
       <h1 className="font-display font-extrabold text-white text-3xl sm:text-4xl mb-2">Here's the life you can build</h1>
@@ -611,7 +711,36 @@ export default function LifestyleCalculator() {
         </p>
       </section>
 
-      <div className="grid sm:grid-cols-2 gap-6 mb-6">
+      {valuesSplit && (
+        <section className="card mb-6">
+          <h2 className="font-display font-bold text-white text-xl mb-1">✨ Your lifestyle money, by your values</h2>
+          <p className="text-sm text-[var(--text-muted)] mb-4">
+            {usd(valuesSplit.pool)}/month of guilt-free spending, split by what you love instead of a typical household.
+            {valuesSplit.freedByCuts > 0 && <> Spending the minimum on what you don't care about frees <span className="text-white font-semibold">{usd(valuesSplit.freedByCuts)}/month</span> for what you do.</>}
+          </p>
+          <div className="flex flex-col">
+            {valuesSplit.spending.map(x => (
+              <div key={x.key} className="py-2.5 flex items-start gap-3 border-t first:border-t-0" style={{ borderColor: 'var(--border)' }}>
+                <span className="text-xl w-7 text-center">{x.emoji}</span>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-white font-semibold text-sm">{x.label}</span>
+                    <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded"
+                      style={{ color: VALUE_TIER[x.tier].color, background: VALUE_TIER[x.tier].bg }}>{VALUE_TIER[x.tier].label}</span>
+                  </div>
+                  {x.unit && (
+                    <p className="text-xs text-[var(--text-muted)] mt-0.5">≈ {x.unit.money ? usd(x.unit.value) : x.unit.value} {x.unit.label}</p>
+                  )}
+                </div>
+                <p className="text-white font-display font-bold shrink-0">{usd(x.amount)}<span className="text-xs font-normal text-[var(--text-muted)]">/mo</span></p>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <div className={valuesSplit ? 'grid gap-6 mb-6' : 'grid sm:grid-cols-2 gap-6 mb-6'}>
+        {!valuesSplit && (
         <section className="card">
           <h2 className="font-display font-bold text-white text-xl mb-3">🍽️ Dining, travel & fun</h2>
           <p className="text-white font-semibold">About {r.lifestyle.mealsOutPerPersonPerWeek} meals out per person, each week</p>
@@ -620,8 +749,15 @@ export default function LifestyleCalculator() {
           <p className="text-sm text-[var(--text-muted)] mb-3">{usd(r.lifestyle.travel)}/mo for travel</p>
           <p className="text-sm text-[var(--text-muted)]">{usd(r.lifestyle.fun)}/mo for hobbies and entertainment</p>
         </section>
+        )}
         <section className="card">
           <h2 className="font-display font-bold text-white text-xl mb-3">🚗 Your car</h2>
+          {mv?.tiers.car === 'love' && (
+            <p className="text-xs mb-2" style={{ color: 'var(--accent)' }}>Cars are one of your loves, so your priorities give the car budget more room.</p>
+          )}
+          {mv?.tiers.car === 'cut' && (
+            <p className="text-xs mb-2 text-[var(--text-muted)]">Cars are on your cut list: a simple, reliable car leaves more for what you love.</p>
+          )}
           {r.car.maxPrice > 0 ? (
             <>
               <p className="text-white font-semibold">{r.car.tier} tier — up to about {usd(r.car.maxPrice)}</p>
@@ -656,7 +792,7 @@ export default function LifestyleCalculator() {
 
       <div className="flex gap-3 flex-wrap">
         <button className="btn-ghost" onClick={() => { persist(); setStep('profile') }}>← Edit my details</button>
-        <button className="btn-ghost" onClick={() => { setHandoffFrom(null); setPriorities(DEFAULT_PRIORITIES); setQ(0); setStep('survey') }}>Retake the survey</button>
+        <button className="btn-ghost" onClick={() => { if (mv) unlinkValues(); setHandoffFrom(null); setPriorities(DEFAULT_PRIORITIES); setQ(0); setStep('survey') }}>Retake the survey</button>
       </div>
       <p className="text-xs text-[var(--text-muted)] mt-6">
         Estimates only, based on 2026 federal and state tax rules, state-level price data and a {6.75}% 30-year mortgage. Not financial, tax or legal advice.

@@ -7,18 +7,31 @@ import { safeGet, safeSet } from '../utils/safeStorage'
 import {
   computeLifestyle, debtPayoffGain, AGE_RANGES, DEFAULT_PRIORITIES,
   costCenters, compareScenarios, equivalentIncome, moveInCash, emergencyFund, priorityShifts,
+  AREA_TYPES, areaRow, hasArea,
 } from '../utils/lifestyle.js'
+import { takeLifestyleHandoff } from '../utils/lifestyleHandoff'
 import { priorityQuestions, STATE_LIST, LIFE_STAGES, PILLAR_COLORS } from '../data/lifestyleSurvey'
 import { CostCenterChart, ScenarioChart } from '../components/CostCenterChart'
 
-// City picker for a state; "Statewide average" keeps the state-level data.
+// City / area picker for a state. "Statewide average" keeps the state-level
+// data; "_metro" / "_rural" use the state's metro or rural price levels
+// (areaRow); anything else is a lifestyleCities.json id.
 function CitySelect({ state, value, onChange, cities }) {
   const list = cities?.[state] ?? []
-  if (!list.length) return null
+  const areas = AREA_TYPES.filter(a => hasArea(state, a.kind))
   return (
-    <select className="input-field" value={value} onChange={e => onChange(e.target.value)} aria-label="City">
+    <select className="input-field" value={value} onChange={e => onChange(e.target.value)} aria-label="City or area">
       <option value="">Statewide average</option>
-      {list.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+      {areas.length > 0 && (
+        <optgroup label="Area type">
+          {areas.map(a => <option key={a.kind} value={`_${a.kind}`}>{a.label}</option>)}
+        </optgroup>
+      )}
+      {list.length > 0 && (
+        <optgroup label="Cities">
+          {list.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </optgroup>
+      )}
     </select>
   )
 }
@@ -133,6 +146,9 @@ export default function LifestyleCalculator() {
   const [form, setForm] = useState(DEFAULT_FORM)
   const [priorities, setPriorities] = useState(DEFAULT_PRIORITIES)
   const [q, setQ] = useState(0)
+  // Set when arriving from another tool with priorities already chosen: the
+  // banner says so, and the priorities survey is skipped.
+  const [handoffFrom, setHandoffFrom] = useState(null)
 
   useEffect(() => {
     import('../data/lifestyleCities.json').then(m => {
@@ -158,9 +174,30 @@ export default function LifestyleCalculator() {
       ...(income ? { income1: income } : {}),
       ...(STATE_LIST.some(([c]) => c === st) ? { state: st } : {}),
     }))
+    // Handoff from the Money Values assessment (?from=money-values): profile and
+    // values-based priorities arrive filled in, under the "Living with intention" stage.
+    if (qs.get('from') === 'money-values') {
+      const h = takeLifestyleHandoff('money-values')
+      if (h) {
+        const intention = LIFE_STAGES.find(x => x.id === 'intention')
+        const nextForm = { ...DEFAULT_FORM, ...(h.form || {}) }
+        const nextPriorities = { ...DEFAULT_PRIORITIES, ...(h.priorities || {}) }
+        setForm(nextForm)
+        setPriorities(nextPriorities)
+        setStageId(intention.id)
+        setHandoffFrom('money-values')
+        setStep(Number(nextForm.income1) > 0 ? 'results' : 'profile')
+        try { safeSet(STORAGE_KEY, JSON.stringify({ form: nextForm, priorities: nextPriorities, stageId: intention.id })) } catch { /* storage blocked */ }
+        trackEvent('lifestyle_handoff_received', { from: 'money-values' })
+      }
+    }
   }, [])
 
-  const cityRow = (st, id) => (id ? cities?.[st]?.find(c => c.id === id) ?? null : null)
+  const cityRow = (st, id) => {
+    if (!id) return null
+    if (id === '_metro' || id === '_rural') return areaRow(st, id.slice(1))
+    return cities?.[st]?.find(c => c.id === id) ?? null
+  }
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
   const income1 = Number(form.income1) || 0
   const income2 = form.married ? Number(form.income2) || 0 : 0
@@ -212,6 +249,8 @@ export default function LifestyleCalculator() {
 
   function goSurvey() {
     trackEvent('lifestyle_profile_completed', { state: form.state, married: form.married, children: form.children })
+    // Priorities already came from the Money Values assessment: skip the survey.
+    if (handoffFrom) { persist(); setStep('results'); window.scrollTo?.({ top: 0 }); return }
     setQ(0); setStep('survey')
   }
 
@@ -266,6 +305,11 @@ export default function LifestyleCalculator() {
       <>
         <button className="text-sm text-[var(--text-muted)] hover:text-white mb-4" onClick={() => setStep('stage')}>← {stage?.label}</button>
         <h1 className="font-display font-extrabold text-white text-3xl sm:text-4xl mb-3">Your financial profile</h1>
+        {handoffFrom === 'money-values' && (
+          <p className="text-sm mb-4" style={{ color: 'var(--accent)' }}>
+            Your priorities came over from your Money Values results. Add your income and we'll go straight to your results.
+          </p>
+        )}
         <p className="text-[var(--text-muted)] text-lg mb-8">
           Tell us a little about you, then what matters most. We'll show the home, neighborhoods, nights out and
           car your budget supports.
@@ -299,11 +343,9 @@ export default function LifestyleCalculator() {
                 {STATE_LIST.map(([c, n]) => <option key={c} value={c}>{n}</option>)}
               </select>
             </Field>
-            {(cities?.[form.state]?.length ?? 0) > 0 && (
-              <Field label="City" hint="Rent, home prices and local price levels for your city.">
-                <CitySelect state={form.state} value={form.city} onChange={v => set('city', v)} cities={cities} />
-              </Field>
-            )}
+            <Field label="City or area" hint="Rent, home prices and local price levels for your city, or the kind of area you live in.">
+              <CitySelect state={form.state} value={form.city} onChange={v => set('city', v)} cities={cities} />
+            </Field>
           </div>
           <Field label="Children">
             <Segmented
@@ -415,9 +457,20 @@ export default function LifestyleCalculator() {
   const typeLabel = t => r.neighborhoods.find(n => n.type === t)?.label ?? ''
   return shell(
     <>
+      {handoffFrom === 'money-values' && (
+        <div className="card mb-6 text-sm" style={{ borderColor: 'var(--accent)' }}>
+          <span className="text-white font-semibold">Built from your Money Values results. </span>
+          <span className="text-[var(--text-muted)]">Your profile and priorities came straight over. Adjust them below to see how your life shifts.</span>{' '}
+          <Link to="/money-values" className="text-[var(--accent)] font-semibold whitespace-nowrap">← Back to my values</Link>
+        </div>
+      )}
       <h1 className="font-display font-extrabold text-white text-3xl sm:text-4xl mb-2">Here's the life you can build</h1>
       <p className="text-[var(--text-muted)] mb-8">
-        Based on about {usd(r.tax.monthly)}/month take-home in {profile.city ? `${profile.city.name}, ${profile.city.state}` : STATE_LIST.find(s => s[0] === form.state)?.[1]}.
+        Based on about {usd(r.tax.monthly)}/month take-home in {profile.city
+          ? (profile.city.area === 'rural' ? `small towns and rural ${STATE_LIST.find(s => s[0] === form.state)?.[1]}`
+            : profile.city.area === 'metro' ? `${STATE_LIST.find(s => s[0] === form.state)?.[1]} metro areas`
+            : `${profile.city.name}, ${profile.city.state}`)
+          : STATE_LIST.find(s => s[0] === form.state)?.[1]}.
       </p>
 
       <section className="card mb-6">
@@ -603,7 +656,7 @@ export default function LifestyleCalculator() {
 
       <div className="flex gap-3 flex-wrap">
         <button className="btn-ghost" onClick={() => { persist(); setStep('profile') }}>← Edit my details</button>
-        <button className="btn-ghost" onClick={() => { setPriorities(DEFAULT_PRIORITIES); setQ(0); setStep('survey') }}>Retake the survey</button>
+        <button className="btn-ghost" onClick={() => { setHandoffFrom(null); setPriorities(DEFAULT_PRIORITIES); setQ(0); setStep('survey') }}>Retake the survey</button>
       </div>
       <p className="text-xs text-[var(--text-muted)] mt-6">
         Estimates only, based on 2026 federal and state tax rules, state-level price data and a {6.75}% 30-year mortgage. Not financial, tax or legal advice.

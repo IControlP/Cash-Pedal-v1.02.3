@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useRef } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import Navbar from '../components/Navbar'
 import Footer from '../components/Footer'
 import { trackEvent } from '../utils/analytics'
@@ -7,7 +7,9 @@ import { safeGet, safeSet } from '../utils/safeStorage'
 import { AGE_RANGES, AREA_TYPES, areaRow, hasArea } from '../utils/lifestyle.js'
 import { STATE_LIST } from '../data/lifestyleSurvey'
 import { QUESTIONS, DIMENSIONS, LIKERT_LABELS, CATEGORIES, QUIZ_VERSION } from '../data/moneyValuesQuiz.js'
-import { assess, valuesBudget, validAnswers, cleanTierOverrides } from '../utils/moneyValues.js'
+import { assess, valuesBudget, validAnswers, cleanTierOverrides, lifestylePriorities } from '../utils/moneyValues.js'
+import { sendToLifestyle } from '../utils/lifestyleHandoff'
+import { nearestSalaryLevel, salaryGuidePath } from '../data/guideLevels.js'
 import { saveMoneyValues, fetchSharedMoneyValues, deleteMoneyValues, shareUrl } from '../utils/moneyValuesSync'
 
 const usd = n => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(n)
@@ -153,7 +155,80 @@ function PillarStack({ pillars, takeHome }) {
   )
 }
 
+// What the Lifestyle calculator shows that matters most for each loved value.
+const LIFESTYLE_FOCUS = {
+  home: 'whether to rent or buy, and which neighborhoods fit',
+  travel: 'how many getaways a year you can take',
+  dining: 'how often you can eat out',
+  security: 'how fast your home fund and safety net grow',
+  social: 'neighborhoods with restaurants and nightlife nearby',
+  convenience: 'walkable neighborhoods that save you time',
+}
+
+// "Go deeper" links into the other Cash Pedal tools, ordered and worded by the
+// visitor's values. The Lifestyle calculator is a button (it carries a handoff).
+function NextSteps({ loves, carTier, budget, gross, onLifestyle, onTool }) {
+  const focus = loves.map(c => LIFESTYLE_FOCUS[c.key]).filter(Boolean).slice(0, 2)
+  const salaryQs = gross > 0 ? `?salary=${gross}` : ''
+  const level = nearestSalaryLevel(gross)
+  const car = {
+    affordability: carTier === 'love'
+      ? { emoji: '🏁', title: "Find a car you'll love driving", to: `/affordability${salaryQs}`,
+          body: `Cars made your love list. See every car that fits ${budget?.car.maxPrice ? `your ${usd(budget.car.maxPrice)} budget` : 'your salary'}, with the full monthly cost included.` }
+      : carTier === 'cut'
+        ? { emoji: '🔑', title: 'Keep your car costs lean', to: `/affordability${salaryQs}`,
+            body: 'Cars are on your cut list. See the most affordable cars for your salary and keep more for what you love.' }
+        : { emoji: '🚗', title: 'How much car can you afford?', to: `/affordability${salaryQs}`,
+            body: 'See the cars that fit your salary, with payment, fuel, insurance and upkeep included.' },
+    survey: { emoji: '🧭', title: 'Which type of car fits you?', to: '/survey',
+      body: 'A short quiz that matches your lifestyle to a body type, then shows cars you can afford.' },
+    tco: { emoji: '💸', title: "Check a car's true cost", to: '/tco',
+      body: 'Have a car in mind? See payments, fuel, insurance, maintenance and depreciation before you buy.' },
+  }
+  const order = carTier === 'love' ? ['affordability', 'survey', 'tco'] : carTier === 'cut' ? ['affordability', 'tco'] : ['affordability', 'tco', 'survey']
+  const links = order.map(k => ({ key: k, ...car[k] }))
+  if (level) {
+    links.push({ key: 'guide', emoji: '📘', title: `Your ${usd(level)} salary guide`, to: salaryGuidePath(level),
+      body: 'Car budgets at 10, 15 and 20% of income, the best and worst states, and cars that fit.' })
+  }
+  return (
+    <div className="mb-6">
+      <h2 className="font-display font-bold text-white text-xl mb-1">Go deeper with your results</h2>
+      <p className="text-sm text-[var(--text-muted)] mb-4">Your values are the starting point. These tools turn them into specific decisions.</p>
+      <div className="card !p-4 sm:!p-6 mb-3" style={{ borderColor: 'var(--accent)' }}>
+        <div className="flex items-start gap-3">
+          <span className="text-3xl">🏙️</span>
+          <div className="flex-1 min-w-0">
+            <p className="text-white font-bold text-lg">See the life your values can buy</p>
+            <p className="text-sm text-[var(--text-muted)] mt-1">
+              Open the Lifestyle calculator with your {budget ? 'profile and ' : ''}values-based priorities already filled in:
+              rent vs. buy, neighborhoods, meals out, getaways and the car that fits.
+              {focus.length > 0 && <> Based on what you love, look at <span className="text-white">{focus.join(' and ')}</span>.</>}
+            </p>
+          </div>
+        </div>
+        <button type="button" className="btn-primary w-full sm:w-auto justify-center text-center !whitespace-normal !px-4 sm:!px-7 mt-4" onClick={onLifestyle}>
+          Open the Lifestyle calculator →
+        </button>
+      </div>
+      <div className="grid sm:grid-cols-2 gap-3">
+        {links.map(l => (
+          <Link key={l.key} to={l.to} onClick={() => onTool(l.key)}
+            className="card !p-4 flex items-start gap-3 transition-colors [@media(hover:hover)]:hover:border-[var(--accent)]">
+            <span className="text-2xl">{l.emoji}</span>
+            <span className="min-w-0">
+              <span className="block text-white font-semibold">{l.title} →</span>
+              <span className="block text-sm text-[var(--text-muted)] mt-0.5">{l.body}</span>
+            </span>
+          </Link>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 export default function MoneyValues() {
+  const navigate = useNavigate()
   const [step, setStep] = useState('intro') // intro | quiz | profile | results
   const [answers, setAnswers] = useState(() => QUESTIONS.map(() => null))
   const [q, setQ] = useState(0)
@@ -307,6 +382,18 @@ export default function MoneyValues() {
       setStep('profile')
       top()
     }
+  }
+
+  // Hand the profile + values-based priorities to the Lifestyle calculator.
+  function openLifestyle() {
+    const pr = lifestylePriorities(result.scores, tiers, profile)
+    const priorities = Object.fromEntries(Object.entries(pr).map(([k, v]) => [k, Math.min(5, Math.max(1, Math.round(v)))]))
+    const form2 = hasProfile ? {
+      married: form.married, income1: form.income1, income2: form.married ? form.income2 : '',
+      age: form.age, state: form.state, city: form.city, children: form.children, debt: form.debt,
+    } : {}
+    trackEvent('money_values_next_step', { tool: 'lifestyle', with_profile: hasProfile })
+    navigate(sendToLifestyle({ source: 'money-values', form: form2, priorities }))
   }
 
   function cycleTier(key) {
@@ -629,7 +716,7 @@ export default function MoneyValues() {
               <p className="text-sm text-[var(--text-muted)] mt-1">
                 {budget.car.tier} tier · {usd(budget.car.monthlyBudget)}/mo for payment, fuel, insurance and upkeep.
               </p>
-              <Link to={`/affordability?salary=${income1 + income2}`} className="text-sm font-semibold text-[var(--accent)] mt-3 inline-block">
+              <Link to={`/affordability?salary=${income1 + income2}`} onClick={() => trackEvent('money_values_next_step', { tool: 'affordability' })} className="text-sm font-semibold text-[var(--accent)] mt-3 inline-block">
                 See cars that fit →
               </Link>
             </div>
@@ -640,9 +727,9 @@ export default function MoneyValues() {
                 {usd(Math.max(0, budget.cushion.retirementAndEmergency))} to retirement and your safety net,
                 {' '}{usd(Math.max(0, budget.cushion.homeFund))} to a home fund.
               </p>
-              <Link to="/lifestyle" className="text-sm font-semibold text-[var(--accent)] mt-3 inline-block">
+              <button type="button" onClick={openLifestyle} className="text-sm font-semibold text-[var(--accent)] mt-3 inline-block">
                 Plan housing and neighborhoods →
-              </Link>
+              </button>
             </div>
           </div>
         </>
@@ -652,6 +739,11 @@ export default function MoneyValues() {
           <p className="text-sm text-[var(--text-muted)] mb-4">Add your income and state to see how much to put toward each value every month.</p>
           <button type="button" className="btn-primary" onClick={() => { setStep('profile'); top() }}>Add my income →</button>
         </div>
+      )}
+
+      {!shared && (
+        <NextSteps loves={loves} carTier={tiers.car} budget={budget} gross={hasProfile ? income1 + income2 : 0}
+          onLifestyle={openLifestyle} onTool={tool => trackEvent('money_values_next_step', { tool })} />
       )}
 
       {!shared && (

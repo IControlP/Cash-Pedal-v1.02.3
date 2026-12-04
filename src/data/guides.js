@@ -21,10 +21,8 @@ import {
   estimateLeaseMonthly, US_STATES, CURRENT_YEAR, DEFAULT_ANNUAL_MILES,
 } from '../utils/affordability.js'
 
-export const SALARY_LEVELS = [
-  30000, 35000, 40000, 45000, 50000, 55000, 60000, 65000, 70000, 75000,
-  80000, 85000, 90000, 100000, 110000, 120000, 130000, 150000, 175000, 200000, 250000,
-]
+import { SALARY_LEVELS, salaryGuidePath } from './guideLevels.js'
+export { SALARY_LEVELS, salaryGuidePath }
 export const PRICE_LEVELS = [
   15000, 20000, 25000, 30000, 35000, 40000, 45000, 50000, 55000, 60000,
   70000, 80000, 90000, 100000,
@@ -41,7 +39,6 @@ const TIER_INFO = [
 export const money = n => '$' + Math.round(n).toLocaleString('en-US')
 const short = n => n >= 1000 && n % 1000 === 0 ? `$${n / 1000}k` : money(n)
 
-export const salaryGuidePath = s => `/guides/how-much-car-can-i-afford-${s}-salary`
 export const priceGuidePath = p => `/guides/salary-needed-for-${p}-car`
 
 function nearest(list, target) {

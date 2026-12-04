@@ -136,7 +136,7 @@ export default function Privacy() {
               ],
               [
                 'Money Values Assessment results',
-                'Random session ID, your answers and the personality type, spending-value scores and tags they produce; optionally your state, age range, household type, number of children and a household income band (never your exact income or debt)',
+                'Random session ID, your answers and the personality type, spending-value scores and tags they produce; optionally your state, the kind of area you live in (city, metro area or rural), age range, household type, number of children and a household income band (never your exact income or debt)',
                 'Saving your results so you can return to or share them, and aggregate research on spending values (only groups of 5+ people are ever reported)',
                 'Legitimate interests (Art. 6(1)(f)) — providing the feature and product analytics',
                 '365 days after your last update, or immediately via "Delete my saved results"',

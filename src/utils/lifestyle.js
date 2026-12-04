@@ -6,6 +6,7 @@
 // neighborhood types, dining & travel, a car tier. All figures are estimates.
 
 import DATA from '../data/lifestyleData.json' with { type: 'json' }
+import AREAS from '../data/lifestyleAreas.json' with { type: 'json' }
 import {
   estimateInsurance, computeAnnualFuel, computeAnnualRegFees,
 } from './vehicleCosts.js'
@@ -31,6 +32,32 @@ export function locationFor(profile) {
     childcare: city?.childcare ?? state.childcare,
   }
 }
+
+// ── Area types within a state ───────────────────────────────────────────────
+// For people outside the listed cities: BEA RPPs for the state's metropolitan
+// and nonmetropolitan portions (lifestyleAreas.json). Returns a row shaped like
+// a lifestyleCities.json city so locationFor() treats it the same way. Rent and
+// home values are the state figures scaled by the portion's housing RPP relative
+// to the state's; property tax and child care stay at state level.
+export const AREA_TYPES = [
+  { kind: 'metro', label: 'In or near a metro area', hint: 'average of all metro areas in the state' },
+  { kind: 'rural', label: 'Small town or rural area', hint: 'outside any metro area' },
+]
+export function areaRow(stateCode, kind) {
+  const state = STATES[stateCode]
+  const area = AREAS.states[stateCode]?.[kind === 'rural' ? 'nonmetro' : 'metro']
+  if (!state || !area) return null
+  const ratio = area.housing / state.rpp.housing
+  return {
+    id: `${stateCode}|_${kind}`, area: kind, state: stateCode,
+    name: kind === 'rural' ? 'Small towns & rural areas' : 'Metro areas',
+    rent: Object.fromEntries(Object.entries(state.rent).map(([b, v]) => [b, Math.round(v * ratio)])),
+    medianHome: Math.round(state.medianHome * ratio / 100) * 100,
+    propTaxPct: state.propTaxPct,
+    rpp: { all: area.all, goods: area.goods, utilities: area.utilities, other: area.other },
+  }
+}
+export const hasArea = (stateCode, kind) => !!AREAS.states[stateCode]?.[kind === 'rural' ? 'nonmetro' : 'metro']
 
 // ── Priorities (survey) ────────────────────────────────────────────────────
 export const PRIORITY_KEYS = ['home', 'city', 'dining', 'travel', 'car', 'cushion', 'family']

@@ -877,8 +877,8 @@ async function initTables() {
     // share code). Pseudonymous like vehicle_searches: session UUID only, no
     // email/IP. Scores/archetype are recomputed server-side from the raw
     // answers, never trusted from the client. Profile is coarse: state, age
-    // range, household type, child count and an income BAND — raw income,
-    // debt and city never leave the browser.
+    // range, household type, child count, area type (city/metro/rural) and an
+    // income BAND — raw income, debt and the specific city never leave the browser.
     await client.query(`
       CREATE TABLE IF NOT EXISTS money_values_results (
         id             SERIAL PRIMARY KEY,
@@ -904,6 +904,11 @@ async function initTables() {
     await client.query(`
       CREATE INDEX IF NOT EXISTS idx_money_values_results_updated
         ON money_values_results(updated_at)
+    `)
+    // Kind of place within the state: 'city' (a listed city), 'metro' or 'rural'.
+    await client.query(`
+      ALTER TABLE money_values_results
+        ADD COLUMN IF NOT EXISTS area_type VARCHAR(8)
     `)
 
     // ── NHTSA reliability cache ───────────────────────
@@ -1632,6 +1637,7 @@ app.post('/api/money-values', async (req, res) => {
   const household = p.household === 'single' || p.household === 'couple' ? p.household : null
   const children = Number.isInteger(p.children) && p.children >= 0 && p.children <= 3 ? p.children : null
   const incomeBandVal = MV_INCOME_BANDS.has(p.income_band) ? p.income_band : null
+  const areaType = ['city', 'metro', 'rural'].includes(p.area_type) ? p.area_type : null
 
   if (!pool) return res.json({ success: true, storage: 'none', result_id: null })
 
@@ -1642,8 +1648,8 @@ app.post('/api/money-values', async (req, res) => {
     const { rows } = await pool.query(
       `INSERT INTO money_values_results
          (result_id, session_id, quiz_version, answers, tier_overrides, archetype, dims, scores, tiers,
-          top_category, state, age_range, household, children, income_band)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+          top_category, state, age_range, household, children, income_band, area_type)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
        ON CONFLICT (session_id) DO UPDATE SET
          quiz_version   = EXCLUDED.quiz_version,
          answers        = EXCLUDED.answers,
@@ -1658,11 +1664,12 @@ app.post('/api/money-values', async (req, res) => {
          household      = COALESCE(EXCLUDED.household, money_values_results.household),
          children       = COALESCE(EXCLUDED.children, money_values_results.children),
          income_band    = COALESCE(EXCLUDED.income_band, money_values_results.income_band),
+         area_type      = COALESCE(EXCLUDED.area_type, money_values_results.area_type),
          updated_at     = CURRENT_TIMESTAMP
        RETURNING result_id`,
       [resultId, session_id, MONEY_VALUES_QUIZ_VERSION, JSON.stringify(answers), JSON.stringify(overrides),
        r.archetype.code, JSON.stringify(round3(r.dims)), JSON.stringify(round3(r.scores)), JSON.stringify(tiers),
-       r.ranked[0]?.key ?? null, state, ageRange, household, children, incomeBandVal]
+       r.ranked[0]?.key ?? null, state, ageRange, household, children, incomeBandVal, areaType]
     )
     res.json({ success: true, result_id: rows[0].result_id })
   } catch (err) {
@@ -1708,7 +1715,7 @@ app.post('/api/money-values/delete', async (req, res) => {
 
 // ── API: Money values insights export (protected) ─────
 // Aggregate spending-values data: archetype mix, per-category average score
-// and love/cut rates, overall and by income band and state. Groups smaller
+// and love/cut rates, overall and by income band, area type and state. Groups smaller
 // than MV_MIN_CELL respondents are suppressed so no breakdown can single out
 // an individual.
 const MV_MIN_CELL = 5
@@ -1739,11 +1746,12 @@ app.get('/api/insights/money-values', async (req, res) => {
     return out
   }
   try {
-    const [total, archetypes, overall, byBand, byState, byStateArch] = await Promise.all([
+    const [total, archetypes, overall, byBand, byArea, byState, byStateArch] = await Promise.all([
       pool.query(`SELECT COUNT(*)::int AS n FROM money_values_results WHERE updated_at > ${win}`),
       pool.query(`SELECT archetype, COUNT(*)::int AS n FROM money_values_results WHERE updated_at > ${win} GROUP BY archetype ORDER BY n DESC`),
       categoryStats(null),
       categoryStats('income_band'),
+      categoryStats('area_type'),
       categoryStats('state'),
       pool.query(`SELECT state, archetype, COUNT(*)::int AS n FROM money_values_results
                   WHERE updated_at > ${win} AND state IS NOT NULL GROUP BY state, archetype`),
@@ -1762,6 +1770,7 @@ app.get('/api/insights/money-values', async (req, res) => {
       archetypes: archetypes.rows.filter(r => r.n >= MV_MIN_CELL),
       categories: Object.fromEntries(overall.rows.map(r => [r.category, { avgScore: r.avg_score, loveRate: r.love_rate, cutRate: r.cut_rate }])),
       byIncomeBand: nest(byBand.rows),
+      byAreaType: nest(byArea.rows),
       byState: states,
     })
   } catch (err) {

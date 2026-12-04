@@ -2,7 +2,8 @@
 // Checks: data integrity, scoring bounds, that a "pure" answer pattern surfaces
 // the intended category/archetype, and that the budget re-split conserves money.
 import { QUESTIONS, CATEGORIES, CATEGORY_KEYS, DIMENSIONS, ARCHETYPES } from '../src/data/moneyValuesQuiz.js'
-import { assess, scoreAnswers, valuesBudget, defaultTiers } from '../src/utils/moneyValues.js'
+import { assess, scoreAnswers, valuesBudget, defaultTiers, valuesPriorities, splitLifestyle, valuesFromAnswers } from '../src/utils/moneyValues.js'
+import { computeLifestyle } from '../src/utils/lifestyle.js'
 
 let failures = 0
 const check = (name, ok, info = '') => {
@@ -81,6 +82,21 @@ check('security-first saves more than travel-first', bSec.pillars.future > bTrv.
 check('car-first gets a bigger car budget than security-first', bCar.car.maxPrice > bSec.car.maxPrice, `${bCar.car.maxPrice} vs ${bSec.car.maxPrice}`)
 check('travel-first spends more on travel than security-first',
   bTrv.spending.find(s => s.key === 'travel').amount > bSec.spending.find(s => s.key === 'travel').amount)
+
+// The lifestyle calculator, given the handed-off priorities, must reproduce the
+// Money Values budget exactly (both use whole-number priorities).
+let same = true
+for (const cat of ['travel', 'home', 'security', 'car', 'dining']) {
+  const a = assess(pureFor(cat))
+  const b = valuesBudget(base, a.scores, a.tiers)
+  const r = computeLifestyle(base, valuesPriorities(a.scores, a.tiers, base))
+  const split = splitLifestyle(r, base, a.scores, a.tiers)
+  if (r.pillars.lifestyle !== b.pillars.richLife || r.pillars.cushion !== b.pillars.future || split.spending[0].amount !== b.spending[0].amount) same = false
+}
+check('lifestyle calculator reproduces the Money Values budget from handed-off priorities', same)
+check('valuesFromAnswers rejects wrong-length answers', valuesFromAnswers([1, 2, 3], {}) === null)
+const withTag = valuesFromAnswers(pureFor('travel'), { travel: 'cut', bogus: 'love' })
+check('valuesFromAnswers applies tag overrides, drops unknown keys', withTag.tiers.travel === 'cut' && !('bogus' in withTag.tiers))
 
 // Tiers: exactly the documented rules hold on a mixed profile.
 const mixed = QUESTIONS.map((q, i) => (q.type === 'likert' ? 1 + (i % 5) : i % q.options.length))

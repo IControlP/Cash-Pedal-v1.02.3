@@ -136,7 +136,7 @@ export default function Privacy() {
               ],
               [
                 'Money Values Assessment results',
-                'Random session ID, your answers and the personality type, spending-value scores and tags they produce; optionally your state, the kind of area you live in (city, metro area or rural), age range, household type, number of children and a household income band (never your exact income or debt)',
+                'Random session ID, your answers and the personality type, spending-value scores and tags they produce; if you take the optional deep dive, those answers too and what they produce (money-belief scores, spending style, overspending trigger, and your housing, commute, car and grocery preferences); optionally your state, the kind of area you live in (city, metro area or rural), age range, household type, number of children and a household income band (never your exact income or debt)',
                 'Saving your results so you can return to or share them, and aggregate research on spending values (only groups of 5+ people are ever reported)',
                 'Legitimate interests (Art. 6(1)(f)) — providing the feature and product analytics',
                 '365 days after your last update, or immediately via "Delete my saved results"',
@@ -165,7 +165,7 @@ export default function Privacy() {
               <li><strong className="text-white">Session ID</strong> — a random UUID generated in your browser, used to link anonymous activity (market rankings, consent records, and abuse prevention) to a session</li>
               <li><strong className="text-white">Subscriber email &amp; expiry</strong> — so you stay logged in without a password</li>
               <li><strong className="text-white">Calculator state</strong> — your last vehicle inputs, saved locally for convenience</li>
-              <li><strong className="text-white">Assessment results</strong> — your Money Values answers and profile, saved locally so you can come back to them</li>
+              <li><strong className="text-white">Assessment results</strong> — your Money Values answers and profile, saved locally so you can come back to them. The city and ZIP you type for listing searches stay only in your browser and in the links you choose to open</li>
               <li><strong className="text-white">Usage counters</strong> — to enforce free-tier limits locally</li>
               <li><strong className="text-white">Cookie-consent choice</strong> — remembers which optional cookies you allowed</li>
             </ul>

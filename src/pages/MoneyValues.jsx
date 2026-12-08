@@ -12,12 +12,17 @@ import { MONEY_VALUES_STORAGE_KEY as STORAGE_KEY } from '../utils/moneyValuesSav
 import { sendToLifestyle } from '../utils/lifestyleHandoff'
 import { nearestSalaryLevel, salaryGuidePath } from '../data/guideLevels.js'
 import { saveMoneyValues, fetchSharedMoneyValues, deleteMoneyValues, shareUrl } from '../utils/moneyValuesSync'
+import { DEEP_QUESTIONS, DEEP_VERSION } from '../data/moneyValuesDeep.js'
+import { validDeepAnswers } from '../utils/moneyValues.js'
+import { DeepDiveCta, MindsetCard, FixedCostsCard } from '../components/MoneyValuesDeep'
 
 const usd = n => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(n)
 const pct = n => `${Math.round(n * 100)}%`
 const LIFESTYLE_KEY = 'cp_lifestyle_profile'
 
-const DEFAULT_FORM = { married: false, income1: '', income2: '', age: '25-34', state: 'TX', city: '', children: 0, debt: '' }
+// searchCity / zip only build listing-search links; they never leave the browser.
+const DEFAULT_FORM = { married: false, income1: '', income2: '', age: '25-34', state: 'TX', city: '', children: 0, debt: '', searchCity: '', zip: '' }
+const emptyDeep = () => DEEP_QUESTIONS.map(() => null)
 
 // form.city: '' (statewide average), '_metro' / '_rural' (area type), or a
 // lifestyleCities.json id ("TX|Austin"). Resolves to the row locationFor() uses.
@@ -229,9 +234,11 @@ function NextSteps({ loves, carTier, budget, gross, onLifestyle, onTool }) {
 
 export default function MoneyValues() {
   const navigate = useNavigate()
-  const [step, setStep] = useState('intro') // intro | quiz | profile | results
+  const [step, setStep] = useState('intro') // intro | quiz | profile | results | deep
   const [answers, setAnswers] = useState(() => QUESTIONS.map(() => null))
   const [q, setQ] = useState(0)
+  const [deepAnswers, setDeepAnswers] = useState(emptyDeep)
+  const [dq, setDq] = useState(0)
   const [form, setForm] = useState(DEFAULT_FORM)
   const [hasProfile, setHasProfile] = useState(false)
   const [tierOverrides, setTierOverrides] = useState({})
@@ -262,6 +269,7 @@ export default function MoneyValues() {
         setShared(true)
         setAnswers(data.answers)
         setTierOverrides(cleanTierOverrides(data.tier_overrides))
+        if (validDeepAnswers(data.deep_answers)) setDeepAnswers(data.deep_answers)
         setSharedState('none')
         setStep('results')
         trackEvent('money_values_shared_view', {})
@@ -274,6 +282,7 @@ export default function MoneyValues() {
         setAnswers(saved.answers)
         if (saved.form) setForm(f => ({ ...f, ...saved.form }))
         if (saved.tierOverrides) setTierOverrides(saved.tierOverrides)
+        if (saved.deepVersion === DEEP_VERSION && validDeepAnswers(saved.deepAnswers)) setDeepAnswers(saved.deepAnswers)
         if (saved.resultId) { setResultId(saved.resultId); setSaveStatus('saved') }
         setHasProfile(!!saved.hasProfile)
         if (saved.answers.every(a => a != null)) setStep('results')
@@ -288,7 +297,9 @@ export default function MoneyValues() {
   }, [])
 
   const complete = answers.every(a => a != null)
-  const result = useMemo(() => (complete ? assess(answers) : null), [answers, complete])
+  const deepDone = validDeepAnswers(deepAnswers)
+  const result = useMemo(() => (complete ? assess(answers, deepDone ? deepAnswers : null) : null), [answers, complete, deepAnswers, deepDone])
+  const prefs = result?.deep?.prefs ?? null
   const tiers = useMemo(() => (result ? { ...result.tiers, ...tierOverrides } : {}), [result, tierOverrides])
 
   const income1 = Number(form.income1) || 0
@@ -305,23 +316,26 @@ export default function MoneyValues() {
     : form.state
 
   const budget = useMemo(
-    () => (result && hasProfile && income1 > 0 ? valuesBudget(profile, result.scores, tiers) : null),
-    [result, hasProfile, income1, profile, tiers],
+    () => (result && hasProfile && income1 > 0 ? valuesBudget(profile, result.scores, tiers, prefs) : null),
+    [result, hasProfile, income1, profile, tiers, prefs],
   )
 
   // Save for the visitor (this browser) on every results change.
   useEffect(() => {
     if (step !== 'results' || shared || !complete) return
     try {
-      safeSet(STORAGE_KEY, JSON.stringify({ quizVersion: QUIZ_VERSION, answers, form, tierOverrides, hasProfile, resultId }))
+      safeSet(STORAGE_KEY, JSON.stringify({
+        quizVersion: QUIZ_VERSION, answers, form, tierOverrides, hasProfile, resultId,
+        ...(deepDone ? { deepVersion: DEEP_VERSION, deepAnswers } : {}),
+      }))
     } catch { /* storage blocked */ }
-  }, [step, shared, complete, answers, form, tierOverrides, hasProfile, resultId])
+  }, [step, shared, complete, answers, form, tierOverrides, hasProfile, resultId, deepDone, deepAnswers])
 
   // Save to the server (share link + analytics), debounced so tapping
   // through tier tags sends one request. Skips identical payloads.
   useEffect(() => {
     if (step !== 'results' || shared || !complete) return
-    const payload = { answers, tierOverrides, form: hasProfile ? form : null }
+    const payload = { answers, tierOverrides, form: hasProfile ? form : null, deepAnswers: deepDone ? deepAnswers : null }
     const key = JSON.stringify(payload)
     if (key === lastSaved.current) return
     const t = setTimeout(() => {
@@ -332,7 +346,7 @@ export default function MoneyValues() {
       }).catch(() => setSaveStatus('error'))
     }, 1200)
     return () => clearTimeout(t)
-  }, [step, shared, complete, answers, tierOverrides, hasProfile, form])
+  }, [step, shared, complete, answers, tierOverrides, hasProfile, form, deepDone, deepAnswers])
 
   async function copyLink() {
     const url = shareUrl(resultId)
@@ -348,6 +362,7 @@ export default function MoneyValues() {
     setResultId(null)
     setSaveStatus('idle')
     setAnswers(QUESTIONS.map(() => null))
+    setDeepAnswers(emptyDeep())
     setTierOverrides({})
     setHasProfile(false)
     setStep('intro')
@@ -366,6 +381,7 @@ export default function MoneyValues() {
 
   function start() {
     setAnswers(QUESTIONS.map(() => null))
+    setDeepAnswers(emptyDeep())
     setTierOverrides({})
     setQ(0)
     setStep('quiz')
@@ -384,15 +400,37 @@ export default function MoneyValues() {
     }
   }
 
+  function startDeep() {
+    setDeepAnswers(emptyDeep())
+    setDq(0)
+    setStep('deep')
+    trackEvent('money_values_deep_started', {})
+    top()
+  }
+
+  function answerDeep(value) {
+    const next = deepAnswers.map((v, i) => (i === dq ? value : v))
+    setDeepAnswers(next)
+    if (dq < DEEP_QUESTIONS.length - 1) { setDq(dq + 1); top() }
+    else {
+      // New evidence can move the default tiers, so earlier manual tags start fresh.
+      setTierOverrides({})
+      const r = assess(answers, next)
+      trackEvent('money_values_deep_completed', { mindset: r.deep?.mindset ?? 'none', style: r.deep?.spendingStyle })
+      setStep('results')
+      top()
+    }
+  }
+
   // Hand the profile + values-based priorities to the Lifestyle calculator.
   function openLifestyle() {
-    const priorities = valuesPriorities(result.scores, tiers, profile)
+    const priorities = valuesPriorities(result.scores, tiers, profile, prefs)
     const form2 = hasProfile ? {
       married: form.married, income1: form.income1, income2: form.married ? form.income2 : '',
       age: form.age, state: form.state, city: form.city, children: form.children, debt: form.debt,
     } : {}
     trackEvent('money_values_next_step', { tool: 'lifestyle', with_profile: hasProfile })
-    navigate(sendToLifestyle({ source: 'money-values', form: form2, priorities, values: { answers, tierOverrides } }))
+    navigate(sendToLifestyle({ source: 'money-values', form: form2, priorities, values: { answers, tierOverrides, deepAnswers: deepDone ? deepAnswers : null } }))
   }
 
   function cycleTier(key) {
@@ -452,18 +490,27 @@ export default function MoneyValues() {
     )
   }
 
-  // ── Quiz ──
-  if (step === 'quiz') {
-    const item = QUESTIONS[q]
-    const progress = (q / QUESTIONS.length) * 100
+  // ── Quiz (core questions, or the optional deep dive) ──
+  if (step === 'quiz' || step === 'deep') {
+    const deep = step === 'deep'
+    const bank = deep ? DEEP_QUESTIONS : QUESTIONS
+    const i0 = deep ? dq : q
+    const item = bank[i0]
+    const picked = deep ? deepAnswers[i0] : answers[i0]
+    const pick = deep ? answerDeep : answer
+    const back = () => (i0 > 0 ? (deep ? setDq(dq - 1) : setQ(q - 1)) : deep ? setStep('results') : null)
+    const progress = (i0 / bank.length) * 100
     return shell(
       <>
+        {deep && <p className="text-xs font-bold uppercase tracking-wider mb-2" style={{ color: '#3987e5' }}>Deep dive</p>}
         <div className="flex items-center justify-between mb-3 text-sm text-[var(--text-muted)]">
-          <button type="button" className="hover:text-white disabled:opacity-40" disabled={q === 0} onClick={() => setQ(q - 1)}>← Back</button>
-          <span>{q + 1} of {QUESTIONS.length}</span>
+          <button type="button" className="hover:text-white disabled:opacity-40" disabled={i0 === 0 && !deep} onClick={back}>
+            {i0 === 0 && deep ? '← Back to results' : '← Back'}
+          </button>
+          <span>{i0 + 1} of {bank.length}</span>
         </div>
         <div className="h-1.5 rounded-full mb-5 sm:mb-8 overflow-hidden" style={{ background: 'var(--border)' }}>
-          <div className="h-full transition-all" style={{ width: `${progress}%`, background: 'var(--accent)' }} />
+          <div className="h-full transition-all" style={{ width: `${progress}%`, background: deep ? '#3987e5' : 'var(--accent)' }} />
         </div>
         <p className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-2">
           {item.type === 'likert' ? 'How true is this for you?' : 'Pick the one that fits best'}
@@ -471,14 +518,14 @@ export default function MoneyValues() {
         <h2 className="font-display font-bold text-white text-xl leading-snug sm:text-3xl mb-5 sm:mb-8">{item.text}</h2>
 
         {item.type === 'likert' ? (
-          <div key={q}>
+          <div key={`${step}${i0}`}>
             {/* One row of five on every screen size; labels move under the row on phones. */}
             <div className="grid grid-cols-5 gap-2">
               {LIKERT_LABELS.map((label, i) => {
                 const v = i + 1
-                const on = answers[q] === v
+                const on = picked === v
                 return (
-                  <button key={v} type="button" onClick={() => answer(v)} aria-label={label}
+                  <button key={v} type="button" onClick={() => pick(v)} aria-label={label}
                     className="card !p-0 h-14 sm:h-auto sm:!py-4 sm:!px-2 flex flex-col items-center justify-center text-center transition-colors [@media(hover:hover)]:hover:border-[var(--accent)]"
                     style={on ? { borderColor: 'var(--accent)', background: 'var(--accent-muted)' } : undefined}>
                     <span className="block font-display font-bold text-lg sm:text-xl" style={{ color: on ? 'var(--accent)' : 'white' }}>
@@ -494,12 +541,12 @@ export default function MoneyValues() {
             </div>
           </div>
         ) : (
-          <div key={q} className="grid gap-2 sm:gap-3">
+          <div key={`${step}${i0}`} className="grid gap-2 sm:gap-3">
             {item.options.map((o, i) => {
-              const on = answers[q] === i
+              const on = picked === i
               return (
-                <button key={o.label} type="button" onClick={() => answer(i)}
-                  className="card !px-4 !py-3 sm:!p-6 text-left flex items-center gap-3 sm:gap-4 transition-colors [@media(hover:hover)]:hover:border-[var(--accent)]"
+                <button key={o.label} type="button" onClick={() => pick(i)}
+                  className={`card !px-4 ${item.options.length > 4 ? '!py-2.5 sm:!py-4' : '!py-3 sm:!p-6'} text-left flex items-center gap-3 sm:gap-4 transition-colors [@media(hover:hover)]:hover:border-[var(--accent)]`}
                   style={on ? { borderColor: 'var(--accent)', background: 'var(--accent-muted)' } : undefined}>
                   <span className="text-2xl sm:text-3xl">{o.emoji}</span>
                   <span className="text-white font-semibold text-sm sm:text-base leading-snug">{o.label}</span>
@@ -603,9 +650,9 @@ export default function MoneyValues() {
       <div className="card mb-6" style={{ borderColor: 'var(--accent)' }}>
         <p className="text-xs font-bold uppercase tracking-wider text-[var(--text-muted)] mb-2">{shared ? 'Money personality' : 'Your money personality'}</p>
         <div className="flex items-center gap-4 mb-3">
-          <span className="text-5xl">{archetype.emoji}</span>
-          <div>
-            <h1 className="font-display font-extrabold text-white text-3xl">{archetype.name}</h1>
+          <span className="text-4xl sm:text-5xl">{archetype.emoji}</span>
+          <div className="min-w-0">
+            <h1 className="font-display font-extrabold text-white text-2xl sm:text-3xl break-words">{archetype.name}</h1>
             <p className="font-mono text-sm text-[var(--accent)] tracking-widest">{archetype.code}</p>
           </div>
         </div>
@@ -657,6 +704,10 @@ export default function MoneyValues() {
         )}
       </div>
 
+      {result.deep
+        ? <MindsetCard deep={result.deep} shared={shared} onRedo={shared ? null : startDeep} />
+        : !shared && <DeepDiveCta onStart={startDeep} />}
+
       {/* Budget */}
       {shared ? null : budget ? (
         <>
@@ -674,6 +725,12 @@ export default function MoneyValues() {
               </p>
             )}
           </div>
+
+          <FixedCostsCard budget={budget} prefs={prefs} state={form.state}
+            cityName={profile.city && !profile.city.area ? profile.city.name : ''}
+            placeLabel={placeLabel} salary={income1 + income2}
+            searchCity={form.searchCity ?? ''} zip={form.zip ?? ''}
+            onArea={v => setForm(f => ({ ...f, ...v }))} onDeep={startDeep} />
 
           <div className="card mb-6">
             <h2 className="font-display font-bold text-white text-xl mb-1">Where your rich-life money goes</h2>
@@ -777,7 +834,7 @@ export default function MoneyValues() {
       <p className="text-xs text-[var(--text-muted)] mt-6">
         Your personality type is for self-reflection, not a clinical or validated psychometric result. Budgets use
         the same tax and cost-of-living model as our lifestyle calculator and are estimates, not financial advice.
-        {' '}{CATEGORIES.length} categories, {QUESTIONS.length} questions.
+        {' '}{CATEGORIES.length} categories, {QUESTIONS.length} questions{result.deep ? ` plus ${DEEP_QUESTIONS.length} deep-dive questions` : ''}.
       </p>
     </>
   )

@@ -1,5 +1,6 @@
 import { getSessionId } from './session'
 import { QUIZ_VERSION } from '../data/moneyValuesQuiz.js'
+import { DEEP_VERSION } from '../data/moneyValuesDeep.js'
 import { incomeBand } from './moneyValues.js'
 
 // Server sync for the Money Values Assessment. Pseudonymous: the only id is
@@ -8,7 +9,9 @@ import { incomeBand } from './moneyValues.js'
 // BAND; raw income, debt and the specific city stay in the browser.
 
 // form: the page's profile form, or null when the visitor skipped it.
-export async function saveMoneyValues({ answers, tierOverrides, form }) {
+// deepAnswers: the complete deep-dive answers, or null. (The form's listing
+// search city / ZIP are never sent.)
+export async function saveMoneyValues({ answers, tierOverrides, form, deepAnswers = null }) {
   const profile = form ? {
     state: form.state,
     age_range: form.age,
@@ -24,6 +27,7 @@ export async function saveMoneyValues({ answers, tierOverrides, form }) {
     body: JSON.stringify({
       session_id: getSessionId(), quiz_version: QUIZ_VERSION,
       answers, tier_overrides: tierOverrides, profile,
+      ...(deepAnswers ? { deep_version: DEEP_VERSION, deep_answers: deepAnswers } : {}),
     }),
     keepalive: true,
   })
@@ -32,7 +36,7 @@ export async function saveMoneyValues({ answers, tierOverrides, form }) {
   return data.result_id ?? null // null when the server has no database
 }
 
-// Shared result by its share code → { answers, tier_overrides } or null.
+// Shared result by its share code → { answers, tier_overrides, deep_answers } or null.
 export async function fetchSharedMoneyValues(resultId) {
   const res = await fetch(`/api/money-values/${encodeURIComponent(resultId)}`)
   if (!res.ok) return null

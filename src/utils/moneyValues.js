@@ -9,6 +9,9 @@
 import {
   QUESTIONS, CATEGORIES, CATEGORY_KEYS, DIMENSIONS, ARCHETYPES,
 } from '../data/moneyValuesQuiz.js'
+import {
+  DEEP_QUESTIONS, MINDSET_KEYS, SPENDING_STYLES, DEFAULT_PREFS,
+} from '../data/moneyValuesDeep.js'
 
 // Coarse household-income bands: the only form income ever leaves the browser in.
 export const INCOME_BANDS = [
@@ -44,27 +47,33 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
 const CAT = Object.fromEntries(CATEGORIES.map(c => [c.key, c]))
 
 // Highest category weight / dimension magnitude a question can contribute.
+// Only positive category weights count toward the maximum: a negative weight
+// (a regret, "what goes first") can lower a score but never raises the bar.
 function questionMax(q) {
   const cats = {}
   const dims = {}
+  const mind = {}
+  let style = 0
   const parts = q.type === 'likert' ? [q] : q.options
   for (const p of parts) {
-    for (const [k, w] of Object.entries(p.weights ?? {})) cats[k] = Math.max(cats[k] ?? 0, w)
+    for (const [k, w] of Object.entries(p.weights ?? {})) if (w > 0) cats[k] = Math.max(cats[k] ?? 0, w)
     for (const [k, w] of Object.entries(p.dims ?? {})) dims[k] = Math.max(dims[k] ?? 0, Math.abs(w))
+    for (const [k, w] of Object.entries(p.mind ?? {})) if (w > 0) mind[k] = Math.max(mind[k] ?? 0, w)
+    if (p.style) style = Math.max(style, Math.abs(p.style))
   }
-  return { cats, dims }
+  return { cats, dims, mind, style }
 }
 
-// answers: array aligned with QUESTIONS — likert 1..5, choice option index, or
-// null/undefined when skipped (skipped questions don't count toward the max).
-export function scoreAnswers(answers) {
-  const earned = Object.fromEntries(CATEGORY_KEYS.map(k => [k, 0]))
-  const possible = Object.fromEntries(CATEGORY_KEYS.map(k => [k, 0]))
-  const dimSum = Object.fromEntries(DIMENSIONS.map(d => [d.key, 0]))
-  const dimMax = Object.fromEntries(DIMENSIONS.map(d => [d.key, 0]))
-  let answered = 0
-
-  QUESTIONS.forEach((q, i) => {
+// Raw tallies for one question set. answers: aligned with `questions` —
+// likert 1..5, choice option index, or null/undefined when skipped (skipped
+// questions don't count toward the max).
+function tally(questions, answers) {
+  const t = {
+    earned: {}, possible: {}, dimSum: {}, dimMax: {}, mindSum: {}, mindMax: {},
+    styleSum: 0, styleMax: 0, triggers: {}, prefs: {}, answered: 0,
+  }
+  const add = (o, k, v) => { o[k] = (o[k] ?? 0) + v }
+  questions.forEach((q, i) => {
     const a = answers?.[i]
     if (a == null) return
     let picked
@@ -75,23 +84,74 @@ export function scoreAnswers(answers) {
       picked = q
       catScale = (v - 1) / 4
       dimScale = (v - 3) / 2
+      if (q.prefIfAgree && v >= 4) Object.assign(t.prefs, q.prefIfAgree)
     } else {
       picked = q.options[a]
       if (!picked) return
       catScale = 1
       dimScale = 1
+      if (picked.trigger) add(t.triggers, picked.trigger, 1)
+      if (picked.pref) Object.assign(t.prefs, picked.pref)
     }
-    answered++
+    t.answered++
     const mx = questionMax(q)
-    for (const [k, w] of Object.entries(mx.cats)) possible[k] += w
-    for (const [k, w] of Object.entries(mx.dims)) dimMax[k] += w
-    for (const [k, w] of Object.entries(picked.weights ?? {})) earned[k] += w * catScale
-    for (const [k, w] of Object.entries(picked.dims ?? {})) dimSum[k] += w * dimScale
+    for (const [k, w] of Object.entries(mx.cats)) add(t.possible, k, w)
+    for (const [k, w] of Object.entries(mx.dims)) add(t.dimMax, k, w)
+    for (const [k, w] of Object.entries(mx.mind)) add(t.mindMax, k, w)
+    t.styleMax += mx.style
+    for (const [k, w] of Object.entries(picked.weights ?? {})) add(t.earned, k, w * catScale)
+    for (const [k, w] of Object.entries(picked.dims ?? {})) add(t.dimSum, k, w * dimScale)
+    for (const [k, w] of Object.entries(picked.mind ?? {})) add(t.mindSum, k, w * catScale)
+    if (picked.style) t.styleSum += picked.style * dimScale
   })
+  return t
+}
 
-  const scores = Object.fromEntries(CATEGORY_KEYS.map(k => [k, possible[k] ? earned[k] / possible[k] : 0]))
-  const dims = Object.fromEntries(DIMENSIONS.map(d => [d.key, dimMax[d.key] ? clamp(dimSum[d.key] / dimMax[d.key], -1, 1) : 0]))
-  return { scores, dims, answered }
+const sumKeys = (a, b) => {
+  const out = { ...a }
+  for (const [k, v] of Object.entries(b)) out[k] = (out[k] ?? 0) + v
+  return out
+}
+
+// Validate a deep-dive answers array (every question answered).
+export function validDeepAnswers(answers) {
+  return Array.isArray(answers) && answers.length === DEEP_QUESTIONS.length && answers.every((a, i) => {
+    const q = DEEP_QUESTIONS[i]
+    return Number.isInteger(a) && (q.type === 'likert' ? a >= 1 && a <= 5 : a >= 0 && a < q.options.length)
+  })
+}
+
+// Core answers (and, when complete, deep-dive answers) → category scores
+// (0–1) and personality dimensions (−1…+1). The deep dive adds evidence to the
+// same scales, so it sharpens the result rather than replacing it.
+export function scoreAnswers(answers, deepAnswers = null) {
+  const core = tally(QUESTIONS, answers)
+  const deep = validDeepAnswers(deepAnswers) ? tally(DEEP_QUESTIONS, deepAnswers) : null
+  const earned = deep ? sumKeys(core.earned, deep.earned) : core.earned
+  const possible = deep ? sumKeys(core.possible, deep.possible) : core.possible
+  const dimSum = deep ? sumKeys(core.dimSum, deep.dimSum) : core.dimSum
+  const dimMax = deep ? sumKeys(core.dimMax, deep.dimMax) : core.dimMax
+  const scores = Object.fromEntries(CATEGORY_KEYS.map(k => [k, possible[k] ? clamp((earned[k] ?? 0) / possible[k], 0, 1) : 0]))
+  const dims = Object.fromEntries(DIMENSIONS.map(d => [d.key, dimMax[d.key] ? clamp((dimSum[d.key] ?? 0) / dimMax[d.key], -1, 1) : 0]))
+  return { scores, dims, answered: core.answered, deep: deep ? deepProfile(deep) : null }
+}
+
+// The deep dive's own read-outs: money beliefs, pain of paying, overspending
+// trigger and fixed-cost preferences.
+function deepProfile(t) {
+  const mindsets = Object.fromEntries(MINDSET_KEYS.map(k => [k, t.mindMax[k] ? clamp((t.mindSum[k] ?? 0) / t.mindMax[k], 0, 1) : 0]))
+  const topMind = MINDSET_KEYS.reduce((a, b) => (mindsets[b] > mindsets[a] ? b : a))
+  const style = t.styleMax ? clamp(t.styleSum / t.styleMax, -1, 1) : 0
+  const trigger = Object.keys(t.triggers)[0] ?? null
+  return {
+    mindsets,
+    // Only call out a belief pattern when it clearly shows up.
+    mindset: mindsets[topMind] >= 0.55 ? topMind : null,
+    style,
+    spendingStyle: SPENDING_STYLES.find(s => style <= s.max).key,
+    trigger,
+    prefs: { ...DEFAULT_PREFS, ...t.prefs },
+  }
 }
 
 // Four-letter code; a dead-even dimension (0) leans toward the first letter.
@@ -128,11 +188,13 @@ function priorityFrom(score, tier) {
   return clamp(2 + 2 * s, 2, 4)
 }
 
-// Map the assessment onto computeLifestyle()'s priority keys.
-export function lifestylePriorities(scores, tiers, profile = {}) {
+// Map the assessment onto computeLifestyle()'s priority keys. `prefs` (from
+// the deep dive, optional) tunes the fixed-cost side: what kind of
+// neighborhood they'd pick, how far they'd commute and what car they'd buy.
+export function lifestylePriorities(scores, tiers, profile = {}, prefs = null) {
   const p = k => priorityFrom(scores[k], tiers[k])
   const kids = (profile.children | 0) > 0
-  return {
+  const out = {
     ...DEFAULT_PRIORITIES,
     dining: p('dining'),
     travel: p('travel'),
@@ -142,6 +204,20 @@ export function lifestylePriorities(scores, tiers, profile = {}) {
     city: clamp((p('dining') + p('social') + p('convenience')) / 3, 1, 5),
     family: kids ? 4 : 2,
   }
+  if (!prefs) return out
+  // Neighborhood: walkability vs. space vs. price.
+  if (prefs.housing === 'location') out.city = Math.max(out.city, 4)
+  if (prefs.housing === 'space') { out.home = Math.max(out.home, 4); out.city = Math.min(out.city, 3) }
+  if (prefs.housing === 'value') { out.home = Math.min(out.home, 2); out.cushion = Math.max(out.cushion, 3.5) }
+  // Long commutes are fine → outer suburbs are in play; short only → stay central.
+  if (prefs.commute >= 45) out.city = Math.min(out.city, 2.5)
+  if (prefs.commute <= 15) out.city = Math.max(out.city, 4)
+  if (prefs.own) out.home = Math.max(out.home, 3.5)
+  // Car: the kind of car they'd actually buy sets the transport budget.
+  if (prefs.carAge === 'new') out.car = Math.max(out.car, 4)
+  if (prefs.carAge === 'cheapest') out.car = Math.min(out.car, 2)
+  if (prefs.carAge === 'none') out.car = 1
+  return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, clamp(v, 1, 5)]))
 }
 
 const TIER_MULT = {
@@ -165,8 +241,8 @@ function unitFor(cat, monthly, ctx) {
 export function roundPriorities(p) {
   return Object.fromEntries(Object.entries(p).map(([k, v]) => [k, clamp(Math.round(v), 1, 5)]))
 }
-export function valuesPriorities(scores, tiers, profile = {}) {
-  return roundPriorities(lifestylePriorities(scores, tiers, profile))
+export function valuesPriorities(scores, tiers, profile = {}, prefs = null) {
+  return roundPriorities(lifestylePriorities(scores, tiers, profile, prefs))
 }
 
 // Re-split a computed lifestyle result's Lifestyle pillar across the
@@ -199,8 +275,9 @@ export function splitLifestyle(r, profile, scores, tiers) {
 
 // profile: same shape as computeLifestyle() (incomes, state, age, married,
 // children, childrenUnder6, roommates, debtMonthly, savedForHome, city?).
-export function valuesBudget(profile, scores, tiers) {
-  const priorities = valuesPriorities(scores, tiers, profile)
+// prefs: the deep dive's fixed-cost preferences, or null.
+export function valuesBudget(profile, scores, tiers, prefs = null) {
+  const priorities = valuesPriorities(scores, tiers, profile, prefs)
   const r = computeLifestyle(profile, priorities)
   const { pool, spending, freedByCuts } = splitLifestyle(r, profile, scores, tiers)
   const take = Math.max(1, r.tax.monthly)
@@ -226,17 +303,19 @@ export function valuesBudget(profile, scores, tiers) {
 
 // A saved/shared result (answers + tag overrides) → scores, archetype and the
 // final tiers. Null when the answers don't match the current question bank.
-export function valuesFromAnswers(answers, tierOverrides) {
+// deepAnswers (optional): the deep-dive answers; ignored unless complete.
+export function valuesFromAnswers(answers, tierOverrides, deepAnswers = null) {
   if (!validAnswers(answers)) return null
-  const a = assess(answers)
+  const a = assess(answers, deepAnswers)
   return { ...a, tiers: { ...a.tiers, ...cleanTierOverrides(tierOverrides) } }
 }
 
-// Convenience: everything the results page needs in one call.
-export function assess(answers) {
-  const { scores, dims, answered } = scoreAnswers(answers)
+// Convenience: everything the results page needs in one call. `deep` is the
+// deep-dive read-out (null until the deep dive is complete).
+export function assess(answers, deepAnswers = null) {
+  const { scores, dims, answered, deep } = scoreAnswers(answers, deepAnswers)
   return {
-    scores, dims, answered,
+    scores, dims, answered, deep,
     archetype: archetypeFor(dims),
     ranked: rankCategories(scores),
     tiers: defaultTiers(scores),

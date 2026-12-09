@@ -2,7 +2,9 @@
 // Checks: data integrity, scoring bounds, that a "pure" answer pattern surfaces
 // the intended category/archetype, and that the budget re-split conserves money.
 import { QUESTIONS, CATEGORIES, CATEGORY_KEYS, DIMENSIONS, ARCHETYPES } from '../src/data/moneyValuesQuiz.js'
-import { assess, scoreAnswers, valuesBudget, defaultTiers, valuesPriorities, splitLifestyle, valuesFromAnswers } from '../src/utils/moneyValues.js'
+import { assess, scoreAnswers, valuesBudget, defaultTiers, valuesPriorities, splitLifestyle, valuesFromAnswers, validDeepAnswers } from '../src/utils/moneyValues.js'
+import { DEEP_QUESTIONS, MINDSET_KEYS, TRIGGERS, DEFAULT_PREFS } from '../src/data/moneyValuesDeep.js'
+import { fixedCostPlan, listingArea, LISTING_SITES } from '../src/utils/fixedCostPlan.js'
 import { computeLifestyle } from '../src/utils/lifestyle.js'
 
 let failures = 0
@@ -97,6 +99,90 @@ check('lifestyle calculator reproduces the Money Values budget from handed-off p
 check('valuesFromAnswers rejects wrong-length answers', valuesFromAnswers([1, 2, 3], {}) === null)
 const withTag = valuesFromAnswers(pureFor('travel'), { travel: 'cut', bogus: 'love' })
 check('valuesFromAnswers applies tag overrides, drops unknown keys', withTag.tiers.travel === 'cut' && !('bogus' in withTag.tiers))
+
+// ── Deep dive ──
+let badDeep = false
+for (const q of DEEP_QUESTIONS) {
+  for (const p of q.type === 'likert' ? [q] : q.options) {
+    for (const k of Object.keys(p.weights ?? {})) if (!CATEGORY_KEYS.includes(k)) badDeep = k
+    for (const k of Object.keys(p.dims ?? {})) if (!DIMENSIONS.some(d => d.key === k)) badDeep = k
+    for (const k of Object.keys(p.mind ?? {})) if (!MINDSET_KEYS.includes(k)) badDeep = k
+    if (p.trigger && !TRIGGERS[p.trigger]) badDeep = p.trigger
+    for (const k of Object.keys({ ...p.pref, ...p.prefIfAgree })) if (!(k in DEFAULT_PREFS)) badDeep = k
+  }
+}
+check('deep questions reference known categories/dims/beliefs/prefs', !badDeep, badDeep || '')
+const mindCover = Object.fromEntries(MINDSET_KEYS.map(k => [k, 0]))
+for (const q of DEEP_QUESTIONS) for (const p of q.type === 'likert' ? [q] : q.options) for (const k of Object.keys(p.mind ?? {})) mindCover[k]++
+check('every money belief measured by ≥3 items', Object.values(mindCover).every(n => n >= 3), JSON.stringify(mindCover))
+
+const coreMixed = QUESTIONS.map((q, i) => (q.type === 'likert' ? 1 + ((i * 3) % 5) : i % q.options.length))
+check('incomplete deep answers are ignored', assess(coreMixed, [1, 2]).deep === null && validDeepAnswers(DEEP_QUESTIONS.map(() => null)) === false)
+// Every deep answer pattern keeps scores in bounds (all-agree, all-disagree, each option index).
+let deepBounds = true
+for (const pattern of [1, 3, 5, 0, 1, 2, 3, 4, 5]) {
+  const d = DEEP_QUESTIONS.map(q => (q.type === 'likert' ? Math.min(5, Math.max(1, pattern || 1)) : Math.min(pattern, q.options.length - 1)))
+  const r = assess(coreMixed, d)
+  if (!r.deep || !Object.values(r.scores).every(v => v >= 0 && v <= 1) || !Object.values(r.dims).every(v => v >= -1 && v <= 1)
+    || !Object.values(r.deep.mindsets).every(v => v >= 0 && v <= 1) || r.deep.style < -1 || r.deep.style > 1) deepBounds = false
+}
+check('deep-dive scores, beliefs and style stay in bounds', deepBounds)
+
+// Pure deep respondents: agree only with items loading on a belief → that belief tops.
+for (const k of MINDSET_KEYS) {
+  const d = DEEP_QUESTIONS.map(q => {
+    if (q.type === 'likert') return (q.mind?.[k] ?? 0) > 0 ? 5 : 1
+    let best = 0, bestW = -1
+    q.options.forEach((o, i) => { const w = o.mind?.[k] ?? 0; if (w > bestW) { bestW = w; best = i } })
+    return best
+  })
+  const r = assess(coreMixed, d)
+  check(`pure "${k}" deep respondent reads as ${k}`, r.deep.mindset === k, JSON.stringify(r.deep.mindsets))
+}
+// Regret lowers a category: regretting style purchases scores style lower than being glad of them.
+const di = (q, o) => DEEP_QUESTIONS.map((x, i) => (i === q ? o : x.type === 'likert' ? 3 : 0))
+const glad = assess(coreMixed, di(0, 3)).scores.style, regret = assess(coreMixed, di(1, 1)).scores.style
+check('a regretted category scores lower than a glad-of one', regret < glad, `${regret.toFixed(2)} vs ${glad.toFixed(2)}`)
+
+// Prefs move the fixed-cost side.
+const sc = assess(pureFor('dining'))
+const pr = prefs => valuesPriorities(sc.scores, sc.tiers, base, { ...DEFAULT_PREFS, ...prefs })
+check('no-car preference sets car priority to 1', pr({ carAge: 'none' }).car === 1)
+check('location preference raises city priority vs space', pr({ housing: 'location' }).city > pr({ housing: 'space' }).city)
+const bValue = valuesBudget(base, sc.scores, sc.tiers, { ...DEFAULT_PREFS, housing: 'value' })
+const bSpace = valuesBudget(base, sc.scores, sc.tiers, { ...DEFAULT_PREFS, housing: 'space' })
+check('"bank the difference" housing saves at least as much as "more space"', bValue.pillars.future >= bSpace.pillars.future, `${bValue.pillars.future} vs ${bSpace.pillars.future}`)
+const bNew = valuesBudget(base, sc.scores, sc.tiers, { ...DEFAULT_PREFS, carAge: 'new' })
+const bCheap = valuesBudget(base, sc.scores, sc.tiers, { ...DEFAULT_PREFS, carAge: 'cheapest' })
+check('new-car preference gets a bigger car budget than cheapest-that-runs', bNew.car.maxPrice > bCheap.car.maxPrice, `${bNew.car.maxPrice} vs ${bCheap.car.maxPrice}`)
+
+// Lifestyle calculator reproduces the budget with deep prefs too.
+{
+  const d = DEEP_QUESTIONS.map(q => (q.type === 'likert' ? 4 : q.options.length - 1))
+  const v = valuesFromAnswers(pureFor('travel'), {}, d)
+  const b = valuesBudget(base, v.scores, v.tiers, v.deep.prefs)
+  const r = computeLifestyle(base, valuesPriorities(v.scores, v.tiers, base, v.deep.prefs))
+  check('lifestyle calculator matches the budget with deep-dive prefs', r.pillars.lifestyle === b.pillars.richLife && r.pillars.cushion === b.pillars.future)
+}
+
+// ── Fixed-cost plan ──
+for (const [label, prof, prefs] of [
+  ['single TX', base, null],
+  ['family CA, no car', { ...base, state: 'CA', married: true, incomes: [90000, 60000], children: 2, debtMonthly: 400 }, { ...DEFAULT_PREFS, carAge: 'none', own: true }],
+]) {
+  const b = valuesBudget(prof, sc.scores, sc.tiers, prefs)
+  const items = fixedCostPlan({ budget: b, prefs, area: listingArea({ city: 'Austin', state: prof.state, zip: '78701' }), placeLabel: prof.state, salary: 75000 })
+  const sum = items.reduce((a, it) => a + it.amount, 0)
+  check(`${label}: fixed-cost plan adds up to the fixed pillar (±6)`, Math.abs(sum - b.pillars.fixed) <= 6, `${sum} vs ${b.pillars.fixed}`)
+  check(`${label}: every external link is https`, items.every(it => it.links.every(l => l.internal || l.url.startsWith('https://'))))
+}
+const area = listingArea({ city: 'St. Louis', state: 'mo', zip: '' })
+check('city slug is URL-safe', area.citySlug === 'st-louis-mo', area.citySlug)
+check('zumper rounds the rent cap up to $500 steps', LISTING_SITES.zumper.build(area, { maxRent: 1180 }).endsWith('/st-louis-mo/under-1500'))
+check('no city → city-only sites are skipped, state fallbacks used',
+  LISTING_SITES.zumper.build(listingArea({ state: 'TX' }), { maxRent: 1000 }) === null
+  && LISTING_SITES.zillowRent.build(listingArea({ state: 'TX' })) === 'https://www.zillow.com/tx/rentals/')
+check('a bad zip is ignored', listingArea({ zip: '12ab5' }).zip === '')
 
 // Tiers: exactly the documented rules hold on a mixed profile.
 const mixed = QUESTIONS.map((q, i) => (q.type === 'likert' ? 1 + (i % 5) : i % q.options.length))

@@ -9,7 +9,8 @@ import helmet from 'helmet'
 import rateLimit from 'express-rate-limit'
 import compression from 'compression'
 import { registerAiSearchRoutes, createSpaHandler, refreshPageVersions } from './ai-search.js'
-import { assess, validAnswers, cleanTierOverrides, INCOME_BANDS } from './src/utils/moneyValues.js'
+import { assess, validAnswers, validDeepAnswers, cleanTierOverrides, INCOME_BANDS } from './src/utils/moneyValues.js'
+import { DEEP_VERSION as MONEY_VALUES_DEEP_VERSION, MINDSET_KEYS as MONEY_VALUES_MINDSETS } from './src/data/moneyValuesDeep.js'
 import { QUIZ_VERSION as MONEY_VALUES_QUIZ_VERSION, CATEGORY_KEYS as MONEY_VALUES_CATEGORIES } from './src/data/moneyValuesQuiz.js'
 import { AGE_RANGES } from './src/utils/lifestyle.js'
 
@@ -910,6 +911,19 @@ async function initTables() {
       ALTER TABLE money_values_results
         ADD COLUMN IF NOT EXISTS area_type VARCHAR(8)
     `)
+    // Optional deep dive: raw answers (re-scored server-side) plus its read-outs —
+    // money-belief scores, top belief, pain-of-paying style, overspending trigger
+    // and fixed-cost preferences (housing / commute / own / car / groceries).
+    await client.query(`
+      ALTER TABLE money_values_results
+        ADD COLUMN IF NOT EXISTS deep_version   SMALLINT,
+        ADD COLUMN IF NOT EXISTS deep_answers   JSONB,
+        ADD COLUMN IF NOT EXISTS mindsets       JSONB,
+        ADD COLUMN IF NOT EXISTS mindset        VARCHAR(12),
+        ADD COLUMN IF NOT EXISTS spending_style VARCHAR(12),
+        ADD COLUMN IF NOT EXISTS trigger_key    VARCHAR(12),
+        ADD COLUMN IF NOT EXISTS prefs          JSONB
+    `)
 
     // ── NHTSA reliability cache ───────────────────────
     // Caches recall + complaint summaries from NHTSA's public API for 7 days.
@@ -1618,15 +1632,18 @@ const MV_RESULT_ID_RE = /^[A-Za-z0-9_-]{12}$/
 const MV_INCOME_BANDS = new Set(INCOME_BANDS.map(([, label]) => label))
 
 app.post('/api/money-values', async (req, res) => {
-  const { session_id, quiz_version, answers, tier_overrides, profile } = req.body || {}
+  const { session_id, quiz_version, answers, tier_overrides, profile, deep_version, deep_answers } = req.body || {}
   if (!isValidUUID(session_id)) {
     return res.status(400).json({ success: false, error: 'Invalid session_id format' })
   }
   if (quiz_version !== MONEY_VALUES_QUIZ_VERSION || !validAnswers(answers)) {
     return res.status(400).json({ success: false, error: 'Answers do not match the current assessment' })
   }
+  // The deep dive is optional; answers from another deep version are dropped.
+  const deepAnswers = deep_version === MONEY_VALUES_DEEP_VERSION && validDeepAnswers(deep_answers) ? deep_answers : null
   const overrides = cleanTierOverrides(tier_overrides)
-  const r = assess(answers)
+  const r = assess(answers, deepAnswers)
+  const d = r.deep
   const tiers = { ...r.tiers, ...overrides }
   const round3 = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Math.round(v * 1000) / 1000]))
 
@@ -1648,8 +1665,9 @@ app.post('/api/money-values', async (req, res) => {
     const { rows } = await pool.query(
       `INSERT INTO money_values_results
          (result_id, session_id, quiz_version, answers, tier_overrides, archetype, dims, scores, tiers,
-          top_category, state, age_range, household, children, income_band, area_type)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+          top_category, state, age_range, household, children, income_band, area_type,
+          deep_version, deep_answers, mindsets, mindset, spending_style, trigger_key, prefs)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
        ON CONFLICT (session_id) DO UPDATE SET
          quiz_version   = EXCLUDED.quiz_version,
          answers        = EXCLUDED.answers,
@@ -1665,11 +1683,21 @@ app.post('/api/money-values', async (req, res) => {
          children       = COALESCE(EXCLUDED.children, money_values_results.children),
          income_band    = COALESCE(EXCLUDED.income_band, money_values_results.income_band),
          area_type      = COALESCE(EXCLUDED.area_type, money_values_results.area_type),
+         deep_version   = EXCLUDED.deep_version,
+         deep_answers   = EXCLUDED.deep_answers,
+         mindsets       = EXCLUDED.mindsets,
+         mindset        = EXCLUDED.mindset,
+         spending_style = EXCLUDED.spending_style,
+         trigger_key    = EXCLUDED.trigger_key,
+         prefs          = EXCLUDED.prefs,
          updated_at     = CURRENT_TIMESTAMP
        RETURNING result_id`,
       [resultId, session_id, MONEY_VALUES_QUIZ_VERSION, JSON.stringify(answers), JSON.stringify(overrides),
        r.archetype.code, JSON.stringify(round3(r.dims)), JSON.stringify(round3(r.scores)), JSON.stringify(tiers),
-       r.ranked[0]?.key ?? null, state, ageRange, household, children, incomeBandVal, areaType]
+       r.ranked[0]?.key ?? null, state, ageRange, household, children, incomeBandVal, areaType,
+       d ? MONEY_VALUES_DEEP_VERSION : null, d ? JSON.stringify(deepAnswers) : null,
+       d ? JSON.stringify(round3(d.mindsets)) : null, d?.mindset ?? null, d?.spendingStyle ?? null,
+       d?.trigger ?? null, d ? JSON.stringify(d.prefs) : null]
     )
     res.json({ success: true, result_id: rows[0].result_id })
   } catch (err) {
@@ -1686,13 +1714,17 @@ app.get('/api/money-values/:resultId', async (req, res) => {
   if (!pool) return res.status(404).json({ error: 'Not found' })
   try {
     const { rows } = await pool.query(
-      `SELECT quiz_version, answers, tier_overrides, updated_at
+      `SELECT quiz_version, answers, tier_overrides, deep_version, deep_answers, updated_at
        FROM money_values_results WHERE result_id = $1`, [resultId]
     )
     if (!rows.length) return res.status(404).json({ error: 'Not found' })
     const row = rows[0]
     if (row.quiz_version !== MONEY_VALUES_QUIZ_VERSION) return res.status(410).json({ error: 'Result is from an older version of the assessment' })
-    res.json({ answers: row.answers, tier_overrides: row.tier_overrides, saved_at: row.updated_at })
+    res.json({
+      answers: row.answers, tier_overrides: row.tier_overrides,
+      deep_answers: row.deep_version === MONEY_VALUES_DEEP_VERSION ? row.deep_answers : null,
+      saved_at: row.updated_at,
+    })
   } catch (err) {
     console.error('[money-values] read error:', err.message)
     res.status(500).json({ error: 'Internal server error' })
@@ -1746,6 +1778,34 @@ app.get('/api/insights/money-values', async (req, res) => {
     return out
   }
   try {
+    // Deep-dive mixes: share of deep-dive respondents per value, overall and by
+    // income band and area type (same small-cell suppression).
+    const mix = (expr, groupCol) => pool.query(
+      `SELECT ${groupCol ? `${groupCol} AS grp,` : `'all' AS grp,`} ${expr} AS v, COUNT(*)::int AS n
+       FROM money_values_results
+       WHERE updated_at > ${win} AND deep_version IS NOT NULL ${groupCol ? `AND ${groupCol} IS NOT NULL` : ''}
+       GROUP BY grp, v`
+    )
+    const DEEP_FIELDS = {
+      mindset: `COALESCE(mindset, 'none')`, spendingStyle: 'spending_style', trigger: `COALESCE(trigger_key, 'none')`,
+      housing: `prefs->>'housing'`, commute: `prefs->>'commute'`, own: `prefs->>'own'`, carAge: `prefs->>'carAge'`, groceries: `prefs->>'groceries'`,
+    }
+    const deepMix = async groupCol => {
+      const out = {}
+      await Promise.all(Object.entries(DEEP_FIELDS).map(async ([field, expr]) => {
+        const { rows } = await mix(expr, groupCol)
+        const totals = {}
+        for (const r of rows) totals[r.grp] = (totals[r.grp] ?? 0) + r.n
+        for (const r of rows) {
+          if (totals[r.grp] < MV_MIN_CELL || r.n < MV_MIN_CELL) continue
+          const g = (out[r.grp] ||= { respondents: totals[r.grp] })
+          ;(g[field] ||= {})[r.v] = Math.round(r.n / totals[r.grp] * 1000) / 1000
+        }
+      }))
+      return groupCol ? out : out.all ?? { respondents: 0 }
+    }
+    const [deepAll, deepByBand, deepByArea] = await Promise.all([deepMix(null), deepMix('income_band'), deepMix('area_type')])
+
     const [total, archetypes, overall, byBand, byArea, byState, byStateArch] = await Promise.all([
       pool.query(`SELECT COUNT(*)::int AS n FROM money_values_results WHERE updated_at > ${win}`),
       pool.query(`SELECT archetype, COUNT(*)::int AS n FROM money_values_results WHERE updated_at > ${win} GROUP BY archetype ORDER BY n DESC`),
@@ -1772,6 +1832,9 @@ app.get('/api/insights/money-values', async (req, res) => {
       byIncomeBand: nest(byBand.rows),
       byAreaType: nest(byArea.rows),
       byState: states,
+      // Optional deep dive: shares of respondents per money belief, spending
+      // style, overspending trigger and fixed-cost preference.
+      deepDive: { version: MONEY_VALUES_DEEP_VERSION, mindsetKeys: MONEY_VALUES_MINDSETS, ...deepAll, byIncomeBand: deepByBand, byAreaType: deepByArea },
     })
   } catch (err) {
     console.error('[insights/money-values] DB error:', err.message)

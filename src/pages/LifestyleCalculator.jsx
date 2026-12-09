@@ -199,7 +199,7 @@ export default function LifestyleCalculator() {
         const intention = LIFE_STAGES.find(x => x.id === 'intention')
         const nextForm = { ...DEFAULT_FORM, ...(h.form || {}) }
         const nextPriorities = { ...DEFAULT_PRIORITIES, ...(h.priorities || {}) }
-        const linked = (h.values && valuesFromAnswers(h.values.answers, h.values.tierOverrides)) || loadSavedMoneyValues()?.values || null
+        const linked = (h.values && valuesFromAnswers(h.values.answers, h.values.tierOverrides, h.values.deepAnswers)) || loadSavedMoneyValues()?.values || null
         setForm(nextForm)
         setPriorities(nextPriorities)
         setStageId(intention.id)
@@ -293,7 +293,7 @@ export default function LifestyleCalculator() {
         debt: f.debt ?? '', roommates: 0, under6: '',
       } : {}),
     }
-    const nextPriorities = { ...DEFAULT_PRIORITIES, ...valuesPriorities(savedMv.values.scores, savedMv.values.tiers, { children: nextForm.children }) }
+    const nextPriorities = { ...DEFAULT_PRIORITIES, ...valuesPriorities(savedMv.values.scores, savedMv.values.tiers, { children: nextForm.children }, savedMv.values.deep?.prefs) }
     const intention = LIFE_STAGES.find(x => x.id === 'intention')
     setForm(nextForm)
     setPriorities(nextPriorities)

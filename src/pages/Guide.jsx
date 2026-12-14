@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import Navbar from '../components/Navbar'
 import Footer from '../components/Footer'
 import NotFound from './NotFound'
+import { Table, LinkList } from '../components/ContentSections'
 import {
   guideFromSlug, guideSections, relatedLinks, GUIDES_INDEX,
   SALARY_LEVELS, PRICE_LEVELS, salaryGuidePath, priceGuidePath, money,
@@ -15,46 +16,6 @@ function Eyebrow({ children }) {
       <span className="w-4 h-px bg-[var(--accent)]" />
       {children}
     </div>
-  )
-}
-
-function Table({ head, rows }) {
-  return (
-    <div className="overflow-x-auto -mx-1">
-      <table className="w-full text-sm border-collapse">
-        <thead>
-          <tr>
-            {head.map(h => (
-              <th key={h} className="text-left text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wide px-2 py-2 border-b border-[var(--border)] whitespace-nowrap">{h}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r, i) => (
-            <tr key={i} className="border-b border-[var(--border)] last:border-0">
-              {r.map((c, j) => (
-                <td key={j} className={`px-2 py-2 ${j === 0 ? 'text-white' : 'text-[var(--text-muted)] whitespace-nowrap'}`}>{c}</td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  )
-}
-
-function LinkList({ links }) {
-  if (!links?.length) return null
-  return (
-    <ul className="grid sm:grid-cols-2 gap-2 mt-3">
-      {links.map(l => (
-        <li key={l.href}>
-          <Link to={l.href} className="block text-sm text-white hover:text-[var(--accent)] bg-[var(--surface)] hover:bg-[var(--surface-hover)] border border-[var(--border)] rounded-lg px-3 py-2 transition-colors">
-            {l.label}
-          </Link>
-        </li>
-      ))}
-    </ul>
   )
 }
 

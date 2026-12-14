@@ -31,6 +31,7 @@ const BlogPost               = lazy(() => import('./pages/BlogPost'))
 const NotFound               = lazy(() => import('./pages/NotFound'))
 const MarketAnalytics        = lazy(() => import('./pages/MarketAnalytics'))
 const Guide                  = lazy(() => import('./pages/Guide'))
+const CostOfLiving           = lazy(() => import('./pages/CostOfLiving'))
 const MoneyValues            = lazy(() => import('./pages/MoneyValues'))
 
 // Full-screen blank while a page chunk loads — no spinner avoids CLS.
@@ -83,6 +84,7 @@ export default function App() {
             <Route path="/blog/:slug" element={<BlogPost />} />
             <Route path="/guides"     element={<Guide />} />
             <Route path="/guides/:slug" element={<Guide />} />
+            <Route path="/cost-of-living/*" element={<CostOfLiving />} />
             <Route path="*"           element={<NotFound />} />
           </Routes>
         </Suspense>

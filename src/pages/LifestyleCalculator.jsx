@@ -186,10 +186,14 @@ export default function LifestyleCalculator() {
     const qs = new URLSearchParams(window.location.search)
     const income = (qs.get('income') || '').replace(/[^0-9]/g, '')
     const st = (qs.get('state') || '').toUpperCase()
+    const validState = STATE_LIST.some(([c]) => c === st)
+    // ?city=<lifestyleCities id, e.g. "TX|Austin"> from the cost-of-living pages;
+    // an id that isn't in the list simply falls back to the statewide average.
+    const cityId = qs.get('city') || ''
     setForm(f => ({
       ...f,
       ...(income ? { income1: income } : {}),
-      ...(STATE_LIST.some(([c]) => c === st) ? { state: st } : {}),
+      ...(validState ? { state: st, city: cityId.startsWith(`${st}|`) ? cityId : '' } : {}),
     }))
     // Handoff from the Money Values assessment (?from=money-values): profile and
     // values-based priorities arrive filled in, under the "Living with intention" stage.

@@ -402,6 +402,7 @@ export function guideSections(g) {
 
 export function relatedLinks(g) {
   return [
+    { href: '/cost-of-living', label: 'Salary needed to live comfortably, by city' },
     ...g.related.salaries.map(s => ({ href: salaryGuidePath(s), label: `How much car can I afford on ${money(s)}?` })),
     ...g.related.prices.map(p => ({ href: priceGuidePath(p), label: `Salary needed for a ${money(p)} car` })),
   ]

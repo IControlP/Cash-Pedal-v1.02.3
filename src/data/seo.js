@@ -214,6 +214,7 @@ export const PRIMARY_TOOLS = [
   ['/salary', 'What salary do I need for a car?'],
   ['/tco', 'True cost of ownership calculator'],
   ['/guides', 'Affordability guides by salary & price'],
+  ['/cost-of-living', 'Salary needed to live comfortably, by city'],
   ['/compare', 'Compare vehicles'],
   ['/checklist', 'Used car checklist'],
   ['/blog', 'Blog'],

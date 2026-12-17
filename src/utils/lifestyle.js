@@ -440,7 +440,10 @@ export function computeLifestyle(profile, priorities = DEFAULT_PRIORITIES) {
       housing: Math.round(housingSpend),
       ...Object.fromEntries(Object.entries(fixed).map(([k, v]) => [k, Math.round(v)])),
     },
-    housing: { ...housing, housingBudget: Math.round(housingBudget), rentCap: Math.round(rentCap), bedrooms, people, tight, stretched },
+    // pillarHousing: what the Foundation pillar leaves for housing before any
+    // floor or stretch (can be below housingBudget) — the cost-of-living pages'
+    // "comfortable" test.
+    housing: { ...housing, housingBudget: Math.round(housingBudget), pillarHousing: Math.round(rawHousing), rentCap: Math.round(rentCap), bedrooms, people, tight, stretched },
     neighborhoods: types.map(({ score, ...t }) => ({ ...t, best: t.type === best.type, buyable: buyTypes.find(b => b.type === t.type).affordable })),
     best: best.type,
     lifestyle: {

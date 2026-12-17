@@ -13,6 +13,9 @@
 //     agents can compute answers directly instead of scraping the UI.
 //   • /robots.txt (explicitly welcomes AI crawlers), /sitemap.xml, /llms.txt.
 //   • /guides — programmatic affordability answer pages (src/data/guides.js).
+//   • /cost-of-living — salary-to-live-comfortably pages for every state and
+//     381 cities (src/data/costOfLiving.js), with a Dataset JSON-LD record.
+//   • GET /api/cost-of-living and /api/salary-equivalent for agents.
 //   • Accurate sitemap <lastmod> per page and IndexNow pushes of changed URLs
 //     to Bing, Yandex, Seznam and Naver on deploy (refreshPageVersions).
 //
@@ -32,6 +35,10 @@ import {
   SALARY_LEVELS, PRICE_LEVELS, salaryGuidePath, priceGuidePath,
   buildSalaryGuide, buildPriceGuide,
 } from './src/data/guides.js'
+import {
+  costOfLivingPage, allCostOfLivingPaths, findPlace, placeSummary, HOUSEHOLDS, salaryEquivalent,
+  STATE_NAME as COL_STATE_NAME, statePath as colStatePath, COL_ROOT,
+} from './src/data/costOfLiving.js'
 import crypto from 'crypto'
 import {
   SITE_URL, SITE_NAME, DEFAULT_DESCRIPTION, ROUTE_META, PRIMARY_TOOLS, getRouteMeta,
@@ -187,6 +194,51 @@ export function computeRequiredSalary(q) {
   }
 }
 
+// Where you live → salary needed to live comfortably, rents, prices.
+export function computeCostOfLiving(q) {
+  const place = findPlace(q.state, q.city)
+  if (place.error) return place
+  const summary = placeSummary(place.state, place.city)
+  const c = summary.comfortable_salary
+  return {
+    ...summary,
+    summary: `To live comfortably in ${summary.place}, a single adult needs about $${c.single.toLocaleString('en-US')} a year, a couple about $${c.couple.toLocaleString('en-US')} and a family of four about $${c.family.toLocaleString('en-US')} (before tax). Median one-bedroom rent is $${summary.median_rent.one_bedroom.toLocaleString('en-US')}/month.`,
+    methodology: '"Comfortable" = the median rent for the home a household needs, plus groceries, utilities, health care, a car and child care, fit in about 50% of take-home pay after 2026 federal, FICA and state income taxes, leaving ~30% for lifestyle and ~20% for savings. Minimum = rent and utilities at 30% of gross income. Single and couple households rent a one-bedroom; a family of four (one child under 6) rents a three-bedroom. Estimates only, not financial advice.',
+    sources: ['US Census Bureau ACS 2020–2024 5-year', 'BEA Regional Price Parities 2024', 'Tax Foundation 2026 state income tax', 'MIT Living Wage child care'],
+    page_url: SITE_URL + summary.page_url,
+    calculator_url: `${SITE_URL}/lifestyle?state=${place.state}${place.city ? `&city=${encodeURIComponent(place.city.id)}` : ''}&income=${c.single}`,
+    source: SITE_NAME,
+  }
+}
+
+// Salary in one place → salary needed in another to keep the same lifestyle
+// and savings (Lifestyle + Cushion pillars) after taxes, rent and prices.
+export function computeSalaryEquivalent(q) {
+  const income = num(q.income, { min: 10000, max: 10_000_000, fallback: NaN })
+  if (Number.isNaN(income)) return { error: 'income is required: gross annual household income in USD, 10000–10000000' }
+  const from = findPlace(q.from_state, q.from_city)
+  if (from.error) return { error: `from: ${from.error}` }
+  const to = findPlace(q.to_state, q.to_city)
+  if (to.error) return { error: `to: ${to.error}` }
+  const h = HOUSEHOLDS.find(x => x.key === (q.household || 'single'))
+  if (!h) return { error: 'household must be single, couple or family' }
+  const eq = salaryEquivalent(income, from, to, h.key)
+  const fromName = from.city ? `${from.city.name}, ${from.city.state}` : COL_STATE_NAME[from.state]
+  const toName = to.city ? `${to.city.name}, ${to.city.state}` : COL_STATE_NAME[to.state]
+  const pct = Math.round((eq.income / income - 1) * 1000) / 10
+  return {
+    income, household: h.key, from: fromName, to: toName,
+    equivalent_income: eq.income,
+    change_pct: pct,
+    summary: `$${income.toLocaleString('en-US')} in ${fromName} has about the same buying power as $${eq.income.toLocaleString('en-US')} in ${toName} (${pct >= 0 ? '+' : ''}${pct}%) for ${h.short}, after taxes, rent for the same size home and local prices.`,
+    methodology: `Purchasing-power comparison: finds the gross income in the destination that leaves the same real money after 2026 federal, FICA and state income tax and the median rent for the same home (${eq.bedrooms}-bedroom), with the remainder adjusted for local prices of goods and services (BEA regional price parities). Estimates only, not financial advice.`,
+    from_page_url: SITE_URL + placeSummary(from.state, from.city).page_url,
+    to_page_url: SITE_URL + placeSummary(to.state, to.city).page_url,
+    calculator_url: `${SITE_URL}/lifestyle?state=${from.state}${from.city ? `&city=${encodeURIComponent(from.city.id)}` : ''}&income=${income}`,
+    source: SITE_NAME,
+  }
+}
+
 // ── OpenAPI ────────────────────────────────────────────────────────────────
 
 const commonParams = [
@@ -203,9 +255,9 @@ const commonParams = [
 export const OPENAPI = {
   openapi: '3.1.0',
   info: {
-    title: 'Cash Pedal Car Affordability API',
+    title: 'Cash Pedal Affordability & Cost-of-Living API',
     version: '1.0.0',
-    description: 'Free, public, no-auth calculators for car affordability. Use them to answer "how much car can I afford on my salary?" and "what salary do I need for this car?". Results include payment, fuel, insurance, maintenance and registration — not just the loan payment. Estimates only; not financial advice. Please cite Cash Pedal (https://cashpedal.io) and link the returned calculator_url so users can adjust assumptions.',
+    description: 'Free, public, no-auth calculators for car affordability and cost of living. Use them to answer "how much car can I afford on my salary?", "what salary do I need for this car?", "what salary do I need to live comfortably in this city?" and "how much do I need to earn in another city to keep my lifestyle?". Car results include payment, fuel, insurance, maintenance and registration — not just the loan payment; cost-of-living results include taxes, rent and regional prices. Estimates only; not financial advice. Please cite Cash Pedal (https://cashpedal.io) and link the returned calculator_url so users can adjust assumptions.',
     contact: { url: SITE_URL },
   },
   servers: [{ url: SITE_URL }],
@@ -241,6 +293,40 @@ export const OPENAPI = {
         },
       },
     },
+    '/api/cost-of-living': {
+      get: {
+        operationId: 'getCostOfLiving',
+        summary: 'What salary do I need to live comfortably in this city or state?',
+        description: 'Salary needed to live comfortably (single adult, couple, family of four), the bare-minimum salary under the 30% rent rule, median rent by bedrooms, price level vs the US, median home value, property tax and child-care cost. Covers every state and 381 cities.',
+        parameters: [
+          { name: 'state', in: 'query', required: true, description: '2-letter US state code.', schema: { type: 'string', example: 'TX' } },
+          { name: 'city', in: 'query', description: 'City name (e.g. Austin). Omit for statewide figures. An unknown city returns the list of covered cities.', schema: { type: 'string', example: 'Austin' } },
+        ],
+        responses: {
+          200: { description: 'Cost-of-living result', content: { 'application/json': { schema: { type: 'object' } } } },
+          400: { description: 'Invalid input', content: { 'application/json': { schema: { type: 'object', properties: { error: { type: 'string' } } } } } },
+        },
+      },
+    },
+    '/api/salary-equivalent': {
+      get: {
+        operationId: 'getSalaryEquivalent',
+        summary: 'How much do I need to earn in another city to keep the same lifestyle?',
+        description: 'Given an income in one city or state, returns the income with the same buying power in another, after federal/FICA/state income tax, median rent for the same home size and local prices of goods and services.',
+        parameters: [
+          { name: 'income', in: 'query', required: true, description: 'Gross annual household income in USD.', schema: { type: 'number', example: 80000 } },
+          { name: 'from_state', in: 'query', required: true, schema: { type: 'string', example: 'TX' } },
+          { name: 'from_city', in: 'query', schema: { type: 'string', example: 'Austin' } },
+          { name: 'to_state', in: 'query', required: true, schema: { type: 'string', example: 'CO' } },
+          { name: 'to_city', in: 'query', schema: { type: 'string', example: 'Denver' } },
+          { name: 'household', in: 'query', schema: { type: 'string', enum: ['single', 'couple', 'family'], default: 'single' } },
+        ],
+        responses: {
+          200: { description: 'Equivalent salary', content: { 'application/json': { schema: { type: 'object' } } } },
+          400: { description: 'Invalid input', content: { 'application/json': { schema: { type: 'object', properties: { error: { type: 'string' } } } } } },
+        },
+      },
+    },
   },
 }
 
@@ -257,7 +343,7 @@ function robotsTxt() {
   const lines = ['# Cash Pedal welcomes search engines and AI assistants.', '# Calculator API for agents: ' + SITE_URL + '/openapi.json', '']
   // Explicit groups for AI crawlers: some only honor a group naming them.
   for (const agent of [...AI_CRAWLERS, '*']) {
-    lines.push(`User-agent: ${agent}`, 'Allow: /', 'Allow: /api/affordability', 'Allow: /api/required-salary')
+    lines.push(`User-agent: ${agent}`, 'Allow: /', 'Allow: /api/affordability', 'Allow: /api/required-salary', 'Allow: /api/cost-of-living', 'Allow: /api/salary-equivalent')
     for (const d of disallow) lines.push(`Disallow: ${d}`)
     lines.push('')
   }
@@ -273,6 +359,10 @@ function publicPages() {
   for (const p of posts) pages.push({ path: `/blog/${p.slug}`, priority: '0.6', published: p.date })
   pages.push({ path: '/guides', priority: '0.8' })
   for (const path of allGuidePaths()) pages.push({ path, priority: '0.8' })
+  for (const path of allCostOfLivingPaths()) {
+    const depth = path.split('/').length - 2 // 0 index, 1 state, 2 city
+    pages.push({ path, priority: ['0.8', '0.7', '0.6'][depth] })
+  }
   return pages
 }
 
@@ -301,7 +391,7 @@ function llmsTxt() {
 
 > ${DEFAULT_DESCRIPTION}
 
-Cash Pedal (${SITE_URL}) is a free vehicle financial toolkit for US car buyers. Its affordability numbers include the whole monthly cost of owning a car — loan or lease payment, fuel, insurance, maintenance and state registration — not just the payment. Budgets are expressed as 10% (conservative, the 20/4/10 rule), 15% (comfortable) and 20% (stretch) of gross income.
+Cash Pedal (${SITE_URL}) is a free personal-finance toolkit for US households: what lifestyle and cost of living an income supports in any state or 381 cities, and what car it can afford. Its affordability numbers include the whole monthly cost of owning a car — loan or lease payment, fuel, insurance, maintenance and state registration — not just the payment. Budgets are expressed as 10% (conservative, the 20/4/10 rule), 15% (comfortable) and 20% (stretch) of gross income.
 
 ## Calculator API (for AI agents)
 
@@ -309,6 +399,8 @@ Free, no authentication, JSON, CORS-enabled. OpenAPI spec: ${SITE_URL}/openapi.j
 
 - \`GET ${SITE_URL}/api/affordability?salary=75000\` — how much car can I afford on this salary? Optional: \`state=TX\`, \`mode=lease\`, \`down_pct\`, \`term\`, \`apr\`, \`annual_miles\`.
 - \`GET ${SITE_URL}/api/required-salary?price=35000\` — what salary do I need for a car at this price? Same optional parameters.
+- \`GET ${SITE_URL}/api/cost-of-living?state=TX&city=Austin\` — salary needed to live comfortably (single, couple, family of four), median rent by bedrooms, price level vs the US, home value and child care for a state or city. Omit \`city\` for the statewide figures.
+- \`GET ${SITE_URL}/api/salary-equivalent?income=80000&from_state=TX&from_city=Austin&to_state=CO&to_city=Denver\` — the salary needed in another city or state to keep the same lifestyle and savings after taxes, rent and prices. Optional \`household=single|couple|family\`.
 
 Each response includes a plain-English \`summary\` and a \`calculator_url\` deep link; please cite Cash Pedal and share that link so the user can refine the estimate (state, vehicle, financing terms).
 
@@ -332,6 +424,12 @@ ${SALARY_LEVELS.map(x => { const g = buildSalaryGuide(x); return `- [$${x.toLoca
 
 What salary do I need for a…
 ${PRICE_LEVELS.map(x => { const g = buildPriceGuide(x); return `- [$${x.toLocaleString('en-US')} car](${SITE_URL}${g.path}): about ${money(g.required[1].salary)} (15% of income)` }).join('\n')}
+
+## Cost of living: salary needed to live comfortably
+
+Every state and ${allCostOfLivingPaths().length - 52} cities, from Census ACS rents, BEA regional price parities, Tax Foundation 2026 state income tax and MIT child-care costs. "Comfortable" = median rent plus typical living costs fit in ~50% of take-home pay, leaving ~30% for lifestyle and ~20% for savings. Index (cities ranked): ${SITE_URL}${COL_ROOT}. City pages follow ${SITE_URL}${COL_ROOT}/<state-name>/<city-name>, e.g. ${SITE_URL}${COL_ROOT}/texas/austin.
+
+${Object.entries(COL_STATE_NAME).map(([code, name]) => { const p = costOfLivingPage(colStatePath(code)); return `- [${name}](${SITE_URL}${p.path}): ${p.answer.split('. ')[0]}.` }).join('\n')}
 
 ## Blog
 
@@ -394,6 +492,37 @@ function structuredData(meta) {
         { '@type': 'ListItem', position: 1, name: 'Guides', item: `${SITE_URL}/guides` },
         { '@type': 'ListItem', position: 2, name: meta.h1, item: url },
       ],
+    })
+  }
+  if (meta.col) {
+    const p = meta.col
+    graph.push({
+      '@type': 'Article', headline: meta.h1, description: meta.description, url,
+      author: { '@id': `${SITE_URL}/#org` }, publisher: { '@id': `${SITE_URL}/#org` },
+      about: `Cost of living in ${p.dataset.place}`,
+    })
+    graph.push({
+      '@type': 'BreadcrumbList',
+      itemListElement: p.breadcrumbs.map(([name, href], i) => ({ '@type': 'ListItem', position: i + 1, name, item: SITE_URL + href })),
+    })
+    // A Dataset record makes the figures eligible for Google Dataset Search
+    // and gives AI answer engines explicit provenance to cite.
+    graph.push({
+      '@type': 'Dataset',
+      name: `Cost of living and salary needed to live comfortably — ${p.dataset.place}`,
+      description: meta.description,
+      url, isAccessibleForFree: true,
+      creator: { '@id': `${SITE_URL}/#org` },
+      spatialCoverage: { '@type': 'Place', name: p.dataset.spatial },
+      temporalCoverage: '2020/2026',
+      variableMeasured: ['Salary needed to live comfortably', 'Median gross rent by bedrooms', 'Regional price parity', 'Median home value', 'Effective property tax rate', 'Child care cost'],
+      isBasedOn: [
+        'https://www.census.gov/programs-surveys/acs',
+        'https://www.bea.gov/data/prices-inflation/regional-price-parities-state-and-metro-area',
+        'https://taxfoundation.org/data/all/state/state-income-tax-rates/',
+        'https://livingwage.mit.edu/',
+      ],
+      distribution: [{ '@type': 'DataDownload', encodingFormat: 'application/json', contentUrl: `${SITE_URL}/api/cost-of-living?${p.apiQuery}` }],
     })
   }
   if (meta.post) {
@@ -475,6 +604,23 @@ function guideHtml(meta) {
   return `<p><strong>Short answer:</strong> ${escapeHtml(g.answer)}</p><p><a href="${escapeHtml(g.calculatorUrl)}">Personalize this for your state and car with the free calculator →</a></p>${sections}`
 }
 
+function sectionsHtml(sections) {
+  return sections.map(sec =>
+    `<section><h2>${escapeHtml(sec.heading)}</h2>${(sec.paragraphs || []).map(p => `<p>${escapeHtml(p)}</p>`).join('')}${sec.table ? tableHtml(sec.table) : ''}${linkListHtml(sec.links)}${sec.note ? `<p><small>${escapeHtml(sec.note)}</small></p>` : ''}</section>`,
+  ).join('')
+}
+
+function colHtml(meta) {
+  if (!meta.col) return ''
+  const p = meta.col
+  const crumbs = `<nav aria-label="Breadcrumb">${p.breadcrumbs.map(([label, href]) => `<a href="${escapeHtml(href)}">${escapeHtml(label)}</a>`).join(' / ')}</nav>`
+  return `${crumbs}<p><strong>Short answer:</strong> ${escapeHtml(p.answer)}</p><p><a href="${escapeHtml(p.calculatorUrl)}">Personalize this for your income and household with the free lifestyle calculator →</a></p>${sectionsHtml(p.sections)}`
+}
+
+function colFooterHtml(meta) {
+  return meta.col ? `<p><small>${escapeHtml(meta.col.sources)}</small></p>` : ''
+}
+
 function guideFooterHtml(meta) {
   return meta.guide ? `<section><h2>Related guides</h2>${linkListHtml(relatedLinks(meta.guide))}</section>` : ''
 }
@@ -490,7 +636,7 @@ function bodyHtml(meta, query) {
     : ''
   // Blog post bodies are authored HTML in src/data/posts.js (trusted, first-party).
   const article = meta.post ? `<article>${meta.post.content}</article>` : ''
-  return `<div id="root"><div class="seo-prerender" data-prerender><header><a href="/">${SITE_NAME}</a></header><main><h1>${escapeHtml(meta.h1)}</h1>${answerHtml(meta, query)}${intro}${guideHtml(meta)}${blogList}${article}${faq}${guideFooterHtml(meta)}</main>${nav}<noscript><p>Cash Pedal's interactive calculators need JavaScript. AI assistants can use the JSON API described at <a href="/openapi.json">/openapi.json</a>.</p></noscript></div></div>`
+  return `<div id="root"><div class="seo-prerender" data-prerender><header><a href="/">${SITE_NAME}</a></header><main><h1>${escapeHtml(meta.h1)}</h1>${answerHtml(meta, query)}${intro}${guideHtml(meta)}${colHtml(meta)}${blogList}${article}${faq}${guideFooterHtml(meta)}${colFooterHtml(meta)}</main>${nav}<noscript><p>Cash Pedal's interactive calculators need JavaScript. AI assistants can use the JSON API described at <a href="/openapi.json">/openapi.json</a>.</p></noscript></div></div>`
 }
 
 // ── Registration ───────────────────────────────────────────────────────────
@@ -504,7 +650,19 @@ const allowCors = (_req, res, next) => {
 // Register after app.use('/api/', apiLimiter) so the public calculator
 // endpoints share the general API rate limit.
 export function registerAiSearchRoutes(app) {
-  app.options(['/api/affordability', '/api/required-salary', '/openapi.json'], allowCors, (_req, res) => res.sendStatus(204))
+  app.options(['/api/affordability', '/api/required-salary', '/api/cost-of-living', '/api/salary-equivalent', '/openapi.json'], allowCors, (_req, res) => res.sendStatus(204))
+
+  app.get('/api/cost-of-living', allowCors, (req, res) => {
+    const r = computeCostOfLiving(req.query)
+    if (r.error) return res.status(400).json({ error: r.error, docs: `${SITE_URL}/openapi.json` })
+    res.json(r)
+  })
+
+  app.get('/api/salary-equivalent', allowCors, (req, res) => {
+    const r = computeSalaryEquivalent(req.query)
+    if (r.error) return res.status(400).json({ error: r.error, docs: `${SITE_URL}/openapi.json` })
+    res.json(r)
+  })
 
   app.get('/api/affordability', allowCors, (req, res) => {
     const r = computeAffordability(req.query)
@@ -545,6 +703,17 @@ function guideMeta(pathname) {
   return { path: g.path, title: g.title, description: g.description, h1: g.h1, faq: g.faq, guide: g }
 }
 
+function colMeta(pathname) {
+  const p = costOfLivingPage(pathname)
+  if (!p) return null
+  const apiQuery = p.stateCode
+    ? `state=${p.stateCode}${p.cityName ? `&city=${encodeURIComponent(p.cityName)}` : ''}`
+    : 'state=TX&city=Austin'
+  return { path: p.path, title: p.title, description: p.description, h1: p.h1, faq: p.faq, col: { ...p, apiQuery } }
+}
+
+const pageMeta = path => getRouteMeta(path, posts) || guideMeta(path) || colMeta(path)
+
 // ── Page versions, lastmod and IndexNow ────────────────────────────────────
 // On boot, each public page's rendered content is fingerprinted and compared
 // with the page_versions table. A new or changed fingerprint stamps a fresh
@@ -556,7 +725,7 @@ function guideMeta(pathname) {
 export const INDEXNOW_KEY = process.env.INDEXNOW_KEY || '8d6afce8b54b1aa92a759ce022d0273e'
 
 function pageFingerprint(path) {
-  const meta = getRouteMeta(path, posts) || guideMeta(path)
+  const meta = pageMeta(path)
   const rendered = meta ? `${meta.title}\n${meta.description}\n${bodyHtml(meta, {})}` : path
   return crypto.createHash('sha256').update(rendered).digest('hex')
 }
@@ -625,7 +794,7 @@ export function createSpaHandler(distDir) {
   let template = null
   return (req, res) => {
     if (template === null) template = readFileSync(join(distDir, 'index.html'), 'utf8')
-    const meta = getRouteMeta(req.path, posts) || guideMeta(req.path)
+    const meta = pageMeta(req.path)
     res.setHeader('Cache-Control', 'no-cache')
     if (!meta) {
       // Unknown path: real 404 status so crawlers don't index a soft-404,

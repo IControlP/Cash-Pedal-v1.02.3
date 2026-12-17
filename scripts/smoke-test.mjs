@@ -24,6 +24,7 @@ const ROUTES = [
   '/wheelzard', '/resources', '/market', '/about', '/subscribe', '/blog',
   '/privacy', '/terms', '/guides', '/guides/how-much-car-can-i-afford-75000-salary',
   '/guides/salary-needed-for-40000-car',
+  '/cost-of-living', '/cost-of-living/texas', '/cost-of-living/texas/austin',
 ]
 
 // Public GET endpoints that must return 200 + JSON even when optional API
@@ -35,6 +36,8 @@ const API_CHECKS = [
   { path: '/api/electricity-rate?zip=90210', validate: b => typeof b === 'object' && b !== null && 'rate' in b },
   { path: '/api/affordability?salary=75000', validate: b => b.recommended_max_price > 0 },
   { path: '/api/required-salary?price=35000', validate: b => b.required_salary?.comfortable?.required_annual_salary > 0 },
+  { path: '/api/cost-of-living?state=TX&city=Austin', validate: b => b.comfortable_salary?.single > 0 },
+  { path: '/api/salary-equivalent?income=80000&from_state=TX&from_city=Austin&to_state=CO&to_city=Denver', validate: b => b.equivalent_income > 0 },
   { path: '/openapi.json',                  validate: b => typeof b.openapi === 'string' },
 ]
 

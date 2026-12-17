@@ -215,6 +215,7 @@ export const PRIMARY_TOOLS = [
   ['/tco', 'True cost of ownership calculator'],
   ['/guides', 'Affordability guides by salary & price'],
   ['/cost-of-living', 'Salary needed to live comfortably, by city'],
+  ['/income', 'Salaries after taxes, and what they afford'],
   ['/compare', 'Compare vehicles'],
   ['/checklist', 'Used car checklist'],
   ['/blog', 'Blog'],

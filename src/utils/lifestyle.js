@@ -197,7 +197,7 @@ export function ownCostMonthly(price, propTaxPct) {
   return { pi, tax, ins, pmi, maint, total: pi + tax + ins + pmi + maint }
 }
 
-function maxHomePrice(monthlyBudget, propTaxPct) {
+export function maxHomePrice(monthlyBudget, propTaxPct) {
   if (monthlyBudget <= 0) return 0
   let lo = 0
   let hi = 5_000_000
@@ -210,7 +210,7 @@ function maxHomePrice(monthlyBudget, propTaxPct) {
 }
 
 // 7-year net cost of buying vs renting (principal paid is equity, not cost).
-function rentVsBuy(price, propTaxPct, monthlyRent, years = 7) {
+export function rentVsBuy(price, propTaxPct, monthlyRent, years = 7) {
   const months = years * 12
   const c = ownCostMonthly(price, propTaxPct)
   const loan = price * (1 - MORTGAGE.downPct)

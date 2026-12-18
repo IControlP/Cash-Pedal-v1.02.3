@@ -22,7 +22,7 @@ import CITY_DATA from './lifestyleCities.json' with { type: 'json' }
 import { STATE_LIST } from './lifestyleSurvey.js'
 import { nearestSalaryLevel, salaryGuidePath } from './guideLevels.js'
 import {
-  STATES, computeLifestyle, costCenters, ownCostMonthly, GROSS_TO_CONTRACT, MORTGAGE, takeHome,
+  STATES, computeLifestyle, costCenters, ownCostMonthly, GROSS_TO_CONTRACT, MORTGAGE, takeHome, rentVsBuy,
 } from '../utils/lifestyle.js'
 
 export const COL_ROOT = '/cost-of-living'
@@ -165,11 +165,21 @@ function budgetSection(place, f) {
 
 function homeSection(place, f) {
   const row = f.row
+  // Rent vs buy: the median home against renting a comparable 3-bedroom.
+  const rent3 = row.rent[3] * GROSS_TO_CONTRACT
+  const rvb = rentVsBuy(row.medianHome, row.propTaxPct, rent3)
+  const cheaper = rvb.buyNet <= rvb.rentTotal ? 'buying' : 'renting'
+  const gap = Math.abs(rvb.rentTotal - rvb.buyNet)
   return {
-    heading: `Buying a home in ${place}`,
+    heading: `Buying a home in ${place}: rent or buy?`,
     paragraphs: [
       `The median owner-occupied home is worth about ${money(row.medianHome)}, with an effective property tax rate of ${row.propTaxPct}%. With ${MORTGAGE.downPct * 100}% down at ${MORTGAGE.ratePct}% for ${MORTGAGE.years} years, owning it costs about ${money(f.own.monthly)} a month including tax, insurance, PMI and upkeep — affordable on a household income of roughly ${money(f.own.income)} under the 28% rule.`,
+      `Over ${rvb.years} years, owning that home costs about ${money(rvb.buyNet)} net (interest, taxes, insurance, upkeep, closing and selling costs and the return the down payment could have earned, minus 3% a year appreciation), versus ${money(rvb.rentTotal)} renting a comparable three-bedroom at ${money(rent3)} a month rising 3% a year. Here ${cheaper} comes out about ${money(gap)} ahead.`,
     ],
+    table: {
+      head: [`Over ${rvb.years} years`, 'Net cost'],
+      rows: [['Buy the median home', money(rvb.buyNet)], ['Rent a 3-bedroom', money(rvb.rentTotal)]],
+    },
   }
 }
 
@@ -283,6 +293,11 @@ function cityPage(c) {
         `Median rent including utilities is about ${money(f.row.rent[1])} for a one-bedroom, ${money(f.row.rent[2])} for a two-bedroom and ${money(f.row.rent[3])} for a three-bedroom (Census ACS). New leases often cost more.`],
       [`Is ${c.name} expensive to live in?`,
         `Overall prices are ${pctVsUS(f.row.rpp.all)}, and the comfortable salary for a single adult is ${money(Math.abs(diff))} ${diff >= 0 ? 'above' : 'below'} the ${STATE_NAME[c.state]} average.`],
+      (() => {
+        const r = rentVsBuy(f.row.medianHome, f.row.propTaxPct, f.row.rent[3] * GROSS_TO_CONTRACT)
+        return [`Is it better to rent or buy in ${place}?`,
+          `Over ${r.years} years, buying the median ${money(f.row.medianHome)} home nets out to about ${money(r.buyNet)} versus ${money(r.rentTotal)} renting a comparable three-bedroom, so ${r.buyNet <= r.rentTotal ? 'buying' : 'renting'} comes out ahead if you stay that long.`]
+      })(),
       [`What is the minimum salary to rent in ${place}?`,
         `To keep a one-bedroom's rent and utilities at 30% of gross income you'd need about ${money(single.minimum)} a year; that leaves little room for savings, so ${money(single.comfortable)} is the more comfortable target.`],
     ],
@@ -395,6 +410,11 @@ function indexPage() {
     breadcrumbs: [['Cost of living', COL_ROOT]],
     dataset: { place: 'United States', spatial: 'United States' },
   }
+}
+
+// Comfortable salary per household for a state or city (used by the salary pages).
+export function comfortableSalaries(state, city = null) {
+  return Object.fromEntries(figures(state, city).households.map(h => [h.key, h.comfortable]))
 }
 
 // ── Lookup ─────────────────────────────────────────────────────────────────

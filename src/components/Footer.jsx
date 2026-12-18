@@ -8,6 +8,7 @@ const links = [
   { to: '/affordability', label: 'Car Recommendation' },
   { to: '/guides', label: 'Affordability Guides' },
   { to: '/cost-of-living', label: 'Cost of Living' },
+  { to: '/income', label: 'Salary After Taxes' },
   { to: '/survey', label: 'Car Survey' },
   { to: '/checklist', label: 'Buying Checklist' },
   { to: '/wheelzard', label: 'Wheel-Zard AI' },

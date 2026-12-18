@@ -16,6 +16,9 @@
 //   • /cost-of-living — salary-to-live-comfortably pages for every state and
 //     381 cities (src/data/costOfLiving.js), with a Dataset JSON-LD record.
 //   • GET /api/cost-of-living and /api/salary-equivalent for agents.
+//   • /income — "$75,000 a year after taxes" pages (src/data/incomePages.js):
+//     hourly, take-home by state, and the rent, home and car it affords;
+//     GET /api/salary-breakdown for agents.
 //   • Accurate sitemap <lastmod> per page and IndexNow pushes of changed URLs
 //     to Bing, Yandex, Seznam and Naver on deploy (refreshPageVersions).
 //
@@ -39,6 +42,7 @@ import {
   costOfLivingPage, allCostOfLivingPaths, findPlace, placeSummary, HOUSEHOLDS, salaryEquivalent,
   STATE_NAME as COL_STATE_NAME, statePath as colStatePath, COL_ROOT,
 } from './src/data/costOfLiving.js'
+import { incomePageFor, allIncomePaths, incomeSummary, INCOME_LEVELS, incomePath, INCOME_ROOT } from './src/data/incomePages.js'
 import crypto from 'crypto'
 import {
   SITE_URL, SITE_NAME, DEFAULT_DESCRIPTION, ROUTE_META, PRIMARY_TOOLS, getRouteMeta,
@@ -213,6 +217,25 @@ export function computeCostOfLiving(q) {
 
 // Salary in one place → salary needed in another to keep the same lifestyle
 // and savings (Lifestyle + Cushion pillars) after taxes, rent and prices.
+// Salary → hourly, take-home by state, and the rent / home / car it affords.
+export function computeSalaryBreakdown(q) {
+  const income = num(q.income, { min: 10000, max: 10_000_000, fallback: NaN })
+  if (Number.isNaN(income)) return { error: 'income is required: gross annual income in USD, 10000–10000000' }
+  const state = typeof q.state === 'string' && q.state ? q.state.trim().toUpperCase() : null
+  if (state && !STATE_CODES.has(state)) return { error: 'state must be a 2-letter US state code (e.g. TX)' }
+  const r = incomeSummary(income, state)
+  const where = state ? COL_STATE_NAME[state] : 'a state with no income tax'
+  const level = INCOME_LEVELS.includes(income) ? income : null
+  return {
+    ...r,
+    summary: `$${income.toLocaleString('en-US')} a year is $${r.hourly.toFixed(2)} an hour. A single filer takes home about $${r.take_home.annual.toLocaleString('en-US')} ($${r.take_home.monthly.toLocaleString('en-US')}/month) in ${where} after 2026 taxes, and can afford rent up to about $${r.affordable_rent_30pct.toLocaleString('en-US')}/month, a home around $${r.affordable_home_price.toLocaleString('en-US')} and a car up to about $${r.affordable_car_price.toLocaleString('en-US')}.`,
+    methodology: 'Single filer, 2026 federal brackets and standard deduction, FICA, Tax Foundation 2026 state income tax (no local tax or pre-tax deductions). Rent: 30% of gross. Home: full cost of owning (mortgage at 6.75%/30 yr with 10% down, median state property tax, insurance, PMI, 1% upkeep) at 28% of gross. Car: payment plus running costs at 15% of gross. Estimates only, not financial or tax advice.',
+    ...(level ? { page_url: `${SITE_URL}${incomePath(level)}` } : {}),
+    calculator_url: `${SITE_URL}/lifestyle?income=${income}${state ? `&state=${state}` : ''}`,
+    source: SITE_NAME,
+  }
+}
+
 export function computeSalaryEquivalent(q) {
   const income = num(q.income, { min: 10000, max: 10_000_000, fallback: NaN })
   if (Number.isNaN(income)) return { error: 'income is required: gross annual household income in USD, 10000–10000000' }
@@ -308,6 +331,21 @@ export const OPENAPI = {
         },
       },
     },
+    '/api/salary-breakdown': {
+      get: {
+        operationId: 'getSalaryBreakdown',
+        summary: 'What is this salary after taxes, per hour, and what rent, house and car does it afford?',
+        description: 'Hourly rate, take-home pay after 2026 federal, FICA and state income tax (single filer), and the rent, home price and car price the salary comfortably supports, plus the number of US cities (of 381) where it is a comfortable salary.',
+        parameters: [
+          { name: 'income', in: 'query', required: true, description: 'Gross annual salary in USD.', schema: { type: 'number', example: 75000 } },
+          { name: 'state', in: 'query', description: '2-letter US state code for state income tax. Omit for a state with no income tax.', schema: { type: 'string', example: 'CA' } },
+        ],
+        responses: {
+          200: { description: 'Salary breakdown', content: { 'application/json': { schema: { type: 'object' } } } },
+          400: { description: 'Invalid input', content: { 'application/json': { schema: { type: 'object', properties: { error: { type: 'string' } } } } } },
+        },
+      },
+    },
     '/api/salary-equivalent': {
       get: {
         operationId: 'getSalaryEquivalent',
@@ -343,7 +381,7 @@ function robotsTxt() {
   const lines = ['# Cash Pedal welcomes search engines and AI assistants.', '# Calculator API for agents: ' + SITE_URL + '/openapi.json', '']
   // Explicit groups for AI crawlers: some only honor a group naming them.
   for (const agent of [...AI_CRAWLERS, '*']) {
-    lines.push(`User-agent: ${agent}`, 'Allow: /', 'Allow: /api/affordability', 'Allow: /api/required-salary', 'Allow: /api/cost-of-living', 'Allow: /api/salary-equivalent')
+    lines.push(`User-agent: ${agent}`, 'Allow: /', 'Allow: /api/affordability', 'Allow: /api/required-salary', 'Allow: /api/cost-of-living', 'Allow: /api/salary-equivalent', 'Allow: /api/salary-breakdown')
     for (const d of disallow) lines.push(`Disallow: ${d}`)
     lines.push('')
   }
@@ -359,6 +397,7 @@ function publicPages() {
   for (const p of posts) pages.push({ path: `/blog/${p.slug}`, priority: '0.6', published: p.date })
   pages.push({ path: '/guides', priority: '0.8' })
   for (const path of allGuidePaths()) pages.push({ path, priority: '0.8' })
+  for (const path of allIncomePaths()) pages.push({ path, priority: path === INCOME_ROOT ? '0.8' : '0.7' })
   for (const path of allCostOfLivingPaths()) {
     const depth = path.split('/').length - 2 // 0 index, 1 state, 2 city
     pages.push({ path, priority: ['0.8', '0.7', '0.6'][depth] })
@@ -400,6 +439,7 @@ Free, no authentication, JSON, CORS-enabled. OpenAPI spec: ${SITE_URL}/openapi.j
 - \`GET ${SITE_URL}/api/affordability?salary=75000\` — how much car can I afford on this salary? Optional: \`state=TX\`, \`mode=lease\`, \`down_pct\`, \`term\`, \`apr\`, \`annual_miles\`.
 - \`GET ${SITE_URL}/api/required-salary?price=35000\` — what salary do I need for a car at this price? Same optional parameters.
 - \`GET ${SITE_URL}/api/cost-of-living?state=TX&city=Austin\` — salary needed to live comfortably (single, couple, family of four), median rent by bedrooms, price level vs the US, home value and child care for a state or city. Omit \`city\` for the statewide figures.
+- \`GET ${SITE_URL}/api/salary-breakdown?income=75000&state=CA\` — a salary's hourly rate, take-home pay after 2026 federal/FICA/state tax, and the rent, home and car it affords, plus how many of 381 cities it is a comfortable salary in.
 - \`GET ${SITE_URL}/api/salary-equivalent?income=80000&from_state=TX&from_city=Austin&to_state=CO&to_city=Denver\` — the salary needed in another city or state to keep the same lifestyle and savings after taxes, rent and prices. Optional \`household=single|couple|family\`.
 
 Each response includes a plain-English \`summary\` and a \`calculator_url\` deep link; please cite Cash Pedal and share that link so the user can refine the estimate (state, vehicle, financing terms).
@@ -424,6 +464,12 @@ ${SALARY_LEVELS.map(x => { const g = buildSalaryGuide(x); return `- [$${x.toLoca
 
 What salary do I need for a…
 ${PRICE_LEVELS.map(x => { const g = buildPriceGuide(x); return `- [$${x.toLocaleString('en-US')} car](${SITE_URL}${g.path}): about ${money(g.required[1].salary)} (15% of income)` }).join('\n')}
+
+## Salaries after taxes, and what they afford
+
+One page per salary from $25,000 to $500,000: hourly rate, take-home pay in every state, and the rent, home and car it supports. Index: ${SITE_URL}${INCOME_ROOT}
+
+${INCOME_LEVELS.map(n => { const p = incomePageFor(incomePath(n)); return `- [$${n.toLocaleString('en-US')} a year](${SITE_URL}${p.path}): ${p.description}` }).join('\n')}
 
 ## Cost of living: salary needed to live comfortably
 
@@ -499,7 +545,7 @@ function structuredData(meta) {
     graph.push({
       '@type': 'Article', headline: meta.h1, description: meta.description, url,
       author: { '@id': `${SITE_URL}/#org` }, publisher: { '@id': `${SITE_URL}/#org` },
-      about: `Cost of living in ${p.dataset.place}`,
+      about: p.dataset ? `Cost of living in ${p.dataset.place}` : meta.h1,
     })
     graph.push({
       '@type': 'BreadcrumbList',
@@ -507,7 +553,7 @@ function structuredData(meta) {
     })
     // A Dataset record makes the figures eligible for Google Dataset Search
     // and gives AI answer engines explicit provenance to cite.
-    graph.push({
+    if (p.dataset) graph.push({
       '@type': 'Dataset',
       name: `Cost of living and salary needed to live comfortably — ${p.dataset.place}`,
       description: meta.description,
@@ -650,10 +696,16 @@ const allowCors = (_req, res, next) => {
 // Register after app.use('/api/', apiLimiter) so the public calculator
 // endpoints share the general API rate limit.
 export function registerAiSearchRoutes(app) {
-  app.options(['/api/affordability', '/api/required-salary', '/api/cost-of-living', '/api/salary-equivalent', '/openapi.json'], allowCors, (_req, res) => res.sendStatus(204))
+  app.options(['/api/affordability', '/api/required-salary', '/api/cost-of-living', '/api/salary-equivalent', '/api/salary-breakdown', '/openapi.json'], allowCors, (_req, res) => res.sendStatus(204))
 
   app.get('/api/cost-of-living', allowCors, (req, res) => {
     const r = computeCostOfLiving(req.query)
+    if (r.error) return res.status(400).json({ error: r.error, docs: `${SITE_URL}/openapi.json` })
+    res.json(r)
+  })
+
+  app.get('/api/salary-breakdown', allowCors, (req, res) => {
+    const r = computeSalaryBreakdown(req.query)
     if (r.error) return res.status(400).json({ error: r.error, docs: `${SITE_URL}/openapi.json` })
     res.json(r)
   })
@@ -704,7 +756,7 @@ function guideMeta(pathname) {
 }
 
 function colMeta(pathname) {
-  const p = costOfLivingPage(pathname)
+  const p = costOfLivingPage(pathname) || incomePageFor(pathname)
   if (!p) return null
   const apiQuery = p.stateCode
     ? `state=${p.stateCode}${p.cityName ? `&city=${encodeURIComponent(p.cityName)}` : ''}`

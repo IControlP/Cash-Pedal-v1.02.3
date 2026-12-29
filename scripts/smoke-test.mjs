@@ -26,6 +26,7 @@ const ROUTES = [
   '/guides/salary-needed-for-40000-car',
   '/cost-of-living', '/cost-of-living/texas', '/cost-of-living/texas/austin',
   '/income', '/income/75000-a-year',
+  '/blog/how-much-rent-can-i-afford', '/blog/rent-or-buy-by-city',
 ]
 
 // Public GET endpoints that must return 200 + JSON even when optional API

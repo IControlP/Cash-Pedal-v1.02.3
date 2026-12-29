@@ -235,6 +235,7 @@ export function getRouteMeta(pathname, posts = []) {
         h1: post.title,
         intro: [post.excerpt],
         post,
+        faq: post.faq,
         priority: '0.6',
       }
     }

@@ -4,6 +4,7 @@ import Navbar from '../components/Navbar'
 import Footer from '../components/Footer'
 import { posts } from '../data/posts'
 import { Faq } from '../components/ContentSections'
+import { Link as RouterLink } from 'react-router-dom'
 import { trackArticleToCalculator } from '../utils/analytics'
 
 function formatDate(iso) {
@@ -106,6 +107,9 @@ export default function BlogPost() {
             }}
           />
           {post.faq?.length > 0 && <div className="mt-10"><Faq items={post.faq} /></div>}
+          <p className="text-xs text-[var(--text-muted)] mt-8">
+            Figures come from the same models and public data as Cash Pedal's calculators. <RouterLink to="/methodology" className="underline hover:text-[var(--accent)]">How we calculate</RouterLink>
+          </p>
         </div>
       </main>
       <Footer />

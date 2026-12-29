@@ -5,6 +5,7 @@ import Footer from './Footer'
 import NotFound from '../pages/NotFound'
 import { Section, Faq } from './ContentSections'
 import { trackUsage } from '../utils/usage'
+import TrustLine from './TrustLine'
 
 const DEFAULT_CLOSING_TEXT = 'The free lifestyle calculator uses your exact income, household, debt and priorities to show the home, neighborhood, dining, travel and car your budget supports — and lets you compare moving to another city.'
 
@@ -41,6 +42,7 @@ export default function AnswerPage({
             ))}
           </nav>
           <h1 className="font-display font-extrabold text-white text-3xl sm:text-4xl leading-tight mb-5">{page.h1}</h1>
+          <TrustLine />
 
           <div className="card mb-6" style={{ borderColor: 'rgba(255,184,0,0.35)' }}>
             <div className="text-xs font-semibold text-[var(--accent)] uppercase tracking-wider mb-2">Short answer</div>

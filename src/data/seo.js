@@ -176,6 +176,119 @@ export const ROUTE_META = {
     intro: ['Articles on budgeting for a car, the hidden costs of ownership and buying smarter.'],
     priority: '0.6',
   },
+  // ── Calculator landing pages (named for what people search) ──────────────
+  // Each has a quick estimator and hands off, pre-filled, to the full tool.
+  // `landing` names the estimator in src/pages/CalculatorLanding.jsx.
+  '/take-home-pay-calculator': {
+    title: 'Take-Home Pay Calculator 2026: Salary After Taxes | Cash Pedal',
+    description:
+      'Free take-home pay calculator: enter your salary and state to see your pay after 2026 federal, FICA and state income tax, per year, month and hour.',
+    h1: 'Take-home pay calculator',
+    intro: [
+      'Enter your salary and state to see what actually reaches your bank account after 2026 federal income tax, Social Security and Medicare (FICA) and state income tax — per year, month, paycheck and hour.',
+      'Then see what that paycheck can buy: the full Cash Pedal lifestyle calculator turns your take-home pay into a budget for rent or a home, dining, travel, savings and a car.',
+    ],
+    faq: [
+      ['How is take-home pay calculated?',
+        'Gross salary minus federal income tax (after the 2026 standard deduction), Social Security (6.2% up to the wage base), Medicare (1.45%) and state income tax where it applies. Pre-tax deductions such as 401(k) contributions and health premiums lower it further.'],
+      ['Which states have no income tax on wages?',
+        'Alaska, Florida, Nevada, New Hampshire, South Dakota, Tennessee, Texas, Washington and Wyoming do not tax wage income.'],
+      ['Does this include local or city income taxes?',
+        'No. Some cities and counties (for example New York City and many in Ohio and Pennsylvania) add a local income tax, which would lower take-home pay further.'],
+    ],
+    priority: '0.9',
+    calculator: true,
+    landing: 'take-home',
+  },
+  '/rent-affordability-calculator': {
+    title: 'Rent Affordability Calculator: What Rent Can I Afford? | Cash Pedal',
+    description:
+      'Free rent calculator: how much rent you can afford on your salary under the 30% rule, a take-home budget and the landlord 40x rule, with local rents.',
+    h1: 'How much rent can I afford?',
+    intro: [
+      'Enter your salary and where you live. The calculator shows the most rent you can afford under the 30% rule, a more comfortable 25%-of-take-home budget, and the landlord 40x income rule, then compares them with the median one-bedroom rent in your state or city (Census ACS).',
+      'Open the full lifestyle calculator to see which neighborhoods fit, whether a roommate helps, and what is left for everything else.',
+    ],
+    faq: [
+      ['What is the 30% rule for rent?',
+        'Keep rent plus utilities at or below 30% of gross monthly income. On a $60,000 salary that is $1,500 a month.'],
+      ['What is the 40x rent rule?',
+        'Many landlords require annual gross income of at least 40 times the monthly rent: a $1,500 apartment needs $60,000 a year.'],
+      ['Should I budget rent from gross or take-home pay?',
+        'Landlords and the 30% rule use gross income. Budgeting 25% of take-home pay leaves more room for savings, debt and other costs.'],
+    ],
+    priority: '0.9',
+    calculator: true,
+    landing: 'rent',
+  },
+  '/house-affordability-calculator': {
+    title: 'House Affordability Calculator by Salary & State | Cash Pedal',
+    description:
+      'How much house can I afford? Enter your salary and state for the home price lenders may approve and the price you can comfortably own, upkeep included.',
+    h1: 'How much house can I afford?',
+    intro: [
+      'Enter your salary and state. The calculator applies the 28% housing rule twice: the way lenders count it (mortgage, property tax, insurance and PMI) and the way owners live it (plus about 1% a year for upkeep), using your state\'s effective property tax rate, 10% down and a 30-year mortgage at 6.75%.',
+      'The full lifestyle calculator then compares buying with renting where you live and estimates how long it takes to save the down payment.',
+    ],
+    faq: [
+      ['What is the 28/36 rule?',
+        'Keep housing costs at or below 28% of gross monthly income and all debt payments at or below 36%.'],
+      ['Why is the comfortable price lower than what a lender approves?',
+        'Lenders count principal, interest, taxes and insurance. Owners also pay for maintenance and repairs, roughly 1% of the home\'s value a year, so including it gives a more honest budget.'],
+      ['How much cash do I need to buy a home?',
+        'With 10% down, plan on about 13% of the price: the down payment plus roughly 3% in closing costs.'],
+    ],
+    priority: '0.9',
+    calculator: true,
+    landing: 'house',
+  },
+  '/cost-of-living-calculator': {
+    title: 'Cost of Living Calculator: Compare Salaries by City | Cash Pedal',
+    description:
+      'Compare cost of living between US cities: see the salary you need in a new city to keep the same buying power after taxes, rent and local prices.',
+    h1: 'Cost of living calculator',
+    intro: [
+      'Moving or weighing a job offer? Enter your salary, where you live now and where you might go. The calculator finds the salary with the same buying power in the new city after federal, FICA and state income tax, the median rent for the same home, and local prices (BEA regional price parities). It covers every state and 381 cities.',
+      'The full lifestyle calculator then shows how the move changes your whole budget: housing, dining, travel, savings and car.',
+    ],
+    faq: [
+      ['How do you compare cost of living between cities?',
+        'Compare what is left after income taxes and rent for the same size home, then adjust the rest for each area\'s prices of goods and services.'],
+      ['Why does rent matter so much?',
+        'Housing is the biggest difference between cities. Two cities with similar grocery and gas prices can differ by thousands of dollars a year in rent.'],
+    ],
+    priority: '0.9',
+    calculator: true,
+    landing: 'col',
+  },
+  '/car-affordability-calculator': {
+    title: 'Car Affordability Calculator: How Much Car Can I Afford? | Cash Pedal',
+    description:
+      'How much car can I afford? Enter your salary and state for the car price that fits once gas, insurance, maintenance and registration are included.',
+    h1: 'How much car can I afford?',
+    intro: [
+      'Enter your salary and state. Unlike payment-only calculators, this one budgets the whole cost of owning a car — loan payment, gas, insurance, maintenance and registration for your state — at 10% (conservative, the 20/4/10 rule), 15% (comfortable) and 20% (stretch) of gross income, with 20% down over 48 months at 6.5%.',
+      'Open the full car calculator to see current models that fit your budget and compare buying with leasing.',
+    ],
+    faq: [
+      ['What is the 20/4/10 rule?',
+        'Put at least 20% down, finance for no more than 4 years, and keep total vehicle costs under 10% of gross income.'],
+      ['Should gas and insurance count toward my car budget?',
+        'Yes. They often add $300–$500 a month, so a payment-only budget overstates how much car you can afford.'],
+    ],
+    priority: '0.9',
+    calculator: true,
+    landing: 'car',
+  },
+  '/methodology': {
+    title: 'How Cash Pedal Calculates: Methodology & Data Sources | Cash Pedal',
+    description:
+      'How Cash Pedal\'s calculators and rankings work: data sources, formulas and assumptions, how results are verified, our editorial policy and who builds it.',
+    h1: 'How Cash Pedal calculates',
+    intro: [],
+    priority: '0.6',
+    methodology: true,
+  },
   '/about': {
     title: 'About Cash Pedal',
     description: 'Cash Pedal helps car buyers understand the true cost of vehicle ownership before they sign.',
@@ -209,6 +322,11 @@ export const ROUTE_META = {
 // Featured links rendered in every pre-rendered page so crawlers can discover
 // the main tools from anywhere.
 export const PRIMARY_TOOLS = [
+  ['/take-home-pay-calculator', 'Take-home pay calculator'],
+  ['/rent-affordability-calculator', 'Rent affordability calculator'],
+  ['/house-affordability-calculator', 'House affordability calculator'],
+  ['/cost-of-living-calculator', 'Cost of living calculator'],
+  ['/car-affordability-calculator', 'Car affordability calculator'],
   ['/lifestyle', 'What lifestyle can I afford?'],
   ['/affordability', 'How much car can I afford?'],
   ['/salary', 'What salary do I need for a car?'],

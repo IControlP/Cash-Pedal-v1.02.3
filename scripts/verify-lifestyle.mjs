@@ -17,6 +17,13 @@ const profiles = {
 }
 
 check('51 jurisdictions', Object.keys(STATES).length === 51)
+// Flat-tax states whose source table carried a stray $0 bracket (and Ohio's
+// out-of-order 0% band) must still be taxed.
+for (const [st, lo, hi] of [['IA', 3000, 3800], ['KY', 3000, 3500], ['LA', 2500, 3000], ['OH', 1800, 2100]]) {
+  const t = stateIncomeTax(100000, st, false, 0)
+  check(`${st} taxes $100k wages`, t > lo && t < hi, `$${Math.round(t)}`)
+}
+check('NJ tax on $2M is positive and below the top rate', (() => { const t = stateIncomeTax(2e6, 'NJ', false, 0); return t > 0 && t < 2e6 * 0.1075 })())
 for (const [c, s] of Object.entries(STATES)) {
   if (!(s.rent[1] > 400 && s.rent[3] >= s.rent[1] * 0.9 && s.medianHome > 80000 && s.propTaxPct > 0.1 && s.rpp.all > 70 && s.rpp.other > 70)) check(`state data sane ${c}`, false)
 }

@@ -3,6 +3,7 @@ import { useParams, Link } from 'react-router-dom'
 import Navbar from '../components/Navbar'
 import Footer from '../components/Footer'
 import { posts } from '../data/posts'
+import { Faq } from '../components/ContentSections'
 import { trackArticleToCalculator } from '../utils/analytics'
 
 function formatDate(iso) {
@@ -100,10 +101,11 @@ export default function BlogPost() {
             className="prose-cashpedal"
             dangerouslySetInnerHTML={{ __html: post.content }}
             onClick={e => {
-              const link = e.target.closest('a[href*="/tco"],a[href*="/compare"],a[href*="/salary"],a[href*="/checklist"]')
+              const link = e.target.closest('a[href*="/tco"],a[href*="/compare"],a[href*="/salary"],a[href*="/checklist"],a[href*="/lifestyle"],a[href*="/affordability"]')
               if (link) trackArticleToCalculator(slug)
             }}
           />
+          {post.faq?.length > 0 && <div className="mt-10"><Faq items={post.faq} /></div>}
         </div>
       </main>
       <Footer />

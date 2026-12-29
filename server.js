@@ -61,6 +61,7 @@ const USAGE_FEATURES = new Set([
   'visit_tco', 'visit_compare', 'visit_salary', 'visit_checklist',
   'tco_detailed', 'checklist_generated', 'salary_pro', 'compare_unlock',
   'salary_add_to_compare', 'visit_affordability', 'visit_guide', 'visit_cost_of_living', 'visit_income',
+  'visit_calc_take_home', 'visit_calc_rent', 'visit_calc_house', 'visit_calc_col', 'visit_calc_car', 'calc_handoff_take_home', 'calc_handoff_rent', 'calc_handoff_house', 'calc_handoff_col', 'calc_handoff_car',
 ])
 const USAGE_GATES = new Set(['free', 'bonus', 'subscribed'])
 

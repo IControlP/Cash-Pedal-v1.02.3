@@ -33,6 +33,8 @@ const MarketAnalytics        = lazy(() => import('./pages/MarketAnalytics'))
 const Guide                  = lazy(() => import('./pages/Guide'))
 const CostOfLiving           = lazy(() => import('./pages/CostOfLiving'))
 const IncomePage             = lazy(() => import('./pages/IncomePage'))
+const CalculatorLanding      = lazy(() => import('./pages/CalculatorLanding'))
+const Methodology            = lazy(() => import('./pages/Methodology'))
 const MoneyValues            = lazy(() => import('./pages/MoneyValues'))
 
 // Full-screen blank while a page chunk loads — no spinner avoids CLS.
@@ -87,6 +89,12 @@ export default function App() {
             <Route path="/guides/:slug" element={<Guide />} />
             <Route path="/cost-of-living/*" element={<CostOfLiving />} />
             <Route path="/income/*"   element={<IncomePage />} />
+            <Route path="/take-home-pay-calculator"       element={<CalculatorLanding />} />
+            <Route path="/rent-affordability-calculator"  element={<CalculatorLanding />} />
+            <Route path="/house-affordability-calculator" element={<CalculatorLanding />} />
+            <Route path="/cost-of-living-calculator"      element={<CalculatorLanding />} />
+            <Route path="/car-affordability-calculator"   element={<CalculatorLanding />} />
+            <Route path="/methodology" element={<Methodology />} />
             <Route path="*"           element={<NotFound />} />
           </Routes>
         </Suspense>

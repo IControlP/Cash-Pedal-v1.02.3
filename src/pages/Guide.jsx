@@ -9,6 +9,7 @@ import {
   SALARY_LEVELS, PRICE_LEVELS, salaryGuidePath, priceGuidePath, money,
 } from '../data/guides'
 import { trackUsage } from '../utils/usage'
+import TrustLine from '../components/TrustLine'
 
 function Eyebrow({ children }) {
   return (
@@ -52,6 +53,7 @@ function GuideArticle({ guide }) {
         <span>{guide.kind === 'salary' ? 'By salary' : 'By car price'}</span>
       </nav>
       <h1 className="font-display font-extrabold text-white text-3xl sm:text-4xl leading-tight mb-5">{guide.h1}</h1>
+      <TrustLine />
 
       <div className="card mb-6 border-[var(--accent)]" style={{ borderColor: 'rgba(200,255,0,0.35)' }}>
         <div className="text-xs font-semibold text-[var(--accent)] uppercase tracking-wider mb-2">Short answer</div>

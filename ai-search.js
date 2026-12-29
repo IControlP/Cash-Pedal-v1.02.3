@@ -43,6 +43,8 @@ import {
   STATE_NAME as COL_STATE_NAME, statePath as colStatePath, COL_ROOT,
 } from './src/data/costOfLiving.js'
 import { incomePageFor, allIncomePaths, incomeSummary, INCOME_LEVELS, incomePath, INCOME_ROOT } from './src/data/incomePages.js'
+import { METHODOLOGY_SECTIONS, AUTHOR, CONTENT_UPDATED } from './src/data/methodology.js'
+import { STATES as L_STATES, takeHome, maxHomePrice, ownCostMonthly } from './src/utils/lifestyle.js'
 import crypto from 'crypto'
 import {
   SITE_URL, SITE_NAME, DEFAULT_DESCRIPTION, ROUTE_META, PRIMARY_TOOLS, getRouteMeta,
@@ -486,6 +488,7 @@ ${blog.join('\n')}
 - [Compare vehicles](${SITE_URL}/compare)
 - [Used car checklist](${SITE_URL}/checklist)
 - [Most-searched cars by state](${SITE_URL}/market)
+- [How Cash Pedal calculates: methodology, data sources, editorial policy, corrections](${SITE_URL}/methodology)
 - [About](${SITE_URL}/about)
 `
 }
@@ -506,7 +509,14 @@ const money = n => '$' + Math.round(n).toLocaleString('en-US')
 function structuredData(meta) {
   const url = SITE_URL + (meta.path === '/' ? '/' : meta.path)
   const graph = [
-    { '@type': 'Organization', '@id': `${SITE_URL}/#org`, name: SITE_NAME, url: SITE_URL, logo: { '@type': 'ImageObject', url: `${SITE_URL}/logo.png`, width: 512, height: 512 } },
+    {
+      '@type': 'Organization', '@id': `${SITE_URL}/#org`, name: SITE_NAME, url: SITE_URL,
+      logo: { '@type': 'ImageObject', url: `${SITE_URL}/logo.png`, width: 512, height: 512 },
+      founder: { '@id': `${SITE_URL}/#founder` },
+      publishingPrinciples: `${SITE_URL}/methodology#editorial`,
+      correctionsPolicy: `${SITE_URL}/methodology#corrections`,
+    },
+    { '@type': 'Person', '@id': `${SITE_URL}/#founder`, name: AUTHOR.name, jobTitle: AUTHOR.role, url: SITE_URL + AUTHOR.url, worksFor: { '@id': `${SITE_URL}/#org` } },
     {
       '@type': 'WebSite', '@id': `${SITE_URL}/#website`, name: SITE_NAME, url: SITE_URL,
       description: DEFAULT_DESCRIPTION, publisher: { '@id': `${SITE_URL}/#org` },
@@ -526,11 +536,14 @@ function structuredData(meta) {
       mainEntity: meta.faq.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })),
     })
   }
+  if (meta.methodology) {
+    graph.push({ '@type': 'AboutPage', name: meta.h1, url, description: meta.description, about: { '@id': `${SITE_URL}/#org` }, dateModified: CONTENT_UPDATED })
+  }
   if (meta.guide) {
     graph.push({
       '@type': 'Article', headline: meta.h1, description: meta.description, url,
       author: { '@id': `${SITE_URL}/#org` }, publisher: { '@id': `${SITE_URL}/#org` },
-      about: 'Car affordability',
+      about: 'Car affordability', dateModified: (lastModified.get(meta.path) || CONTENT_UPDATED).slice(0, 10),
     })
     graph.push({
       '@type': 'BreadcrumbList',
@@ -545,7 +558,7 @@ function structuredData(meta) {
     graph.push({
       '@type': 'Article', headline: meta.h1, description: meta.description, url,
       author: { '@id': `${SITE_URL}/#org` }, publisher: { '@id': `${SITE_URL}/#org` },
-      about: p.dataset ? `Cost of living in ${p.dataset.place}` : meta.h1,
+      about: p.dataset ? `Cost of living in ${p.dataset.place}` : meta.h1, dateModified: (lastModified.get(meta.path) || CONTENT_UPDATED).slice(0, 10),
     })
     graph.push({
       '@type': 'BreadcrumbList',
@@ -574,8 +587,8 @@ function structuredData(meta) {
   if (meta.post) {
     graph.push({
       '@type': 'BlogPosting', headline: meta.post.title, description: meta.post.excerpt,
-      datePublished: meta.post.date, url,
-      author: { '@type': 'Person', name: meta.post.author || SITE_NAME },
+      datePublished: meta.post.date, dateModified: meta.post.updated || meta.post.date, url,
+      author: meta.post.author === AUTHOR.name ? { '@id': `${SITE_URL}/#founder` } : { '@id': `${SITE_URL}/#org` },
       publisher: { '@id': `${SITE_URL}/#org` },
       ...(meta.post.cover ? { image: SITE_URL + meta.post.cover } : {}),
     })
@@ -604,7 +617,51 @@ function headHtml(meta, { noindex }) {
 
 // The answer itself, pre-rendered for deep links like /affordability?salary=75000
 // so an agent that fetches the page (without running JS) reads the result.
+const dollars = n => '$' + Math.round(n).toLocaleString('en-US')
+
+// Calculator landing pages: a worked example (or the visitor's own numbers
+// from ?income=&state=&city=) so crawlers and agents read a real answer.
+function landingAnswerHtml(meta, query) {
+  const income = Math.min(10_000_000, Math.max(10000, Number(String(query.income || query.salary || '').replace(/[^0-9]/g, '')) || 75000))
+  const st = L_STATES[String(query.state || '').toUpperCase()] ? String(query.state).toUpperCase() : 'TX'
+  const stName = COL_STATE_NAME[st]
+  const wrap = (h, body) => `<section><h2>${escapeHtml(h)}</h2>${body}</section>`
+  const p = t => `<p>${escapeHtml(t)}</p>`
+  switch (meta.landing) {
+    case 'take-home': {
+      const t = takeHome([income], st, false, 0)
+      return wrap(`Example: ${dollars(income)} in ${stName}`, p(`A single filer earning ${dollars(income)} in ${stName} takes home about ${dollars(t.annual)} a year (${dollars(t.monthly)} a month, ${dollars(t.annual / 26)} every two weeks, $${(t.annual / 2080).toFixed(2)} an hour) after ${dollars(t.federal)} federal income tax, ${dollars(t.fica)} FICA and ${t.state ? `${dollars(t.state)} state income tax` : 'no state income tax'}.`))
+    }
+    case 'rent': {
+      const t = takeHome([income], st, false, 0)
+      return wrap(`Example: ${dollars(income)} in ${stName}`, p(`On ${dollars(income)} you can afford rent up to ${dollars(income * 0.3 / 12)} a month under the 30% rule, ${dollars(t.monthly * 0.25)} as a comfortable 25% of take-home pay, and you meet the landlord 40x rule up to ${dollars(income / 40)}. The median one-bedroom in ${stName} rents for ${dollars(L_STATES[st].rent[1])} including utilities.`))
+    }
+    case 'house': {
+      const tax = L_STATES[st].propTaxPct
+      const budget = income * 0.28 / 12
+      const price = maxHomePrice(budget, tax)
+      return wrap(`Example: ${dollars(income)} in ${stName}`, p(`On ${dollars(income)} in ${stName} (property tax ${tax}%), keeping the full cost of owning at 28% of gross income (${dollars(budget)} a month) supports a home of about ${dollars(price)} with 10% down at 6.75% for 30 years, including about ${dollars(ownCostMonthly(price, tax).maint)} a month for upkeep. Cash needed up front: about ${dollars(price * 0.13)}.`))
+    }
+    case 'col': {
+      const from = findPlace(query.state || 'TX', query.city || (query.state ? null : 'Austin'))
+      const to = findPlace(query.to_state || 'CO', query.to_city || (query.to_state ? null : 'Denver'))
+      if (from.error || to.error) return ''
+      const eq = salaryEquivalent(income, from, to, 'single').income
+      const n = x => (x.city ? `${x.city.name}, ${x.city.state}` : COL_STATE_NAME[x.state])
+      return wrap(`Example: ${dollars(income)} in ${n(from)}`, p(`${dollars(income)} in ${n(from)} has about the same buying power as ${dollars(eq)} in ${n(to)} for a single adult, after federal, FICA and state income tax, the median rent for a one-bedroom and local prices.`))
+    }
+    case 'car': {
+      const r = computeAffordability({ salary: income, state: st })
+      if (r.error) return ''
+      return wrap(`Example: ${dollars(income)} in ${stName}`, p(r.summary))
+    }
+    default:
+      return ''
+  }
+}
+
 function answerHtml(meta, query) {
+  if (meta.landing) return landingAnswerHtml(meta, query)
   if (meta.path === '/affordability' && query.salary) {
     const r = computeAffordability({ salary: query.salary, mode: query.mode })
     if (r.error) return ''
@@ -671,6 +728,13 @@ function guideFooterHtml(meta) {
   return meta.guide ? `<section><h2>Related guides</h2>${linkListHtml(relatedLinks(meta.guide))}</section>` : ''
 }
 
+function methodologyHtml(meta) {
+  if (!meta.methodology) return ''
+  return METHODOLOGY_SECTIONS.map(sec =>
+    `<section id="${sec.id}"><h2>${escapeHtml(sec.heading)}</h2>${(sec.paragraphs || []).map(t => `<p>${escapeHtml(t)}</p>`).join('')}${sec.list ? `<ul>${sec.list.map(t => `<li>${escapeHtml(t)}</li>`).join('')}</ul>` : ''}${linkListHtml(sec.links)}</section>`,
+  ).join('') + `<p><small>Updated ${CONTENT_UPDATED}.</small></p>`
+}
+
 function bodyHtml(meta, query) {
   const intro = (meta.intro || []).map(p => `<p>${escapeHtml(p)}</p>`).join('')
   const faq = meta.faq?.length
@@ -682,7 +746,7 @@ function bodyHtml(meta, query) {
     : ''
   // Blog post bodies are authored HTML in src/data/posts.js (trusted, first-party).
   const article = meta.post ? `<article>${meta.post.content}</article>` : ''
-  return `<div id="root"><div class="seo-prerender" data-prerender><header><a href="/">${SITE_NAME}</a></header><main><h1>${escapeHtml(meta.h1)}</h1>${answerHtml(meta, query)}${intro}${guideHtml(meta)}${colHtml(meta)}${blogList}${article}${faq}${guideFooterHtml(meta)}${colFooterHtml(meta)}</main>${nav}<noscript><p>Cash Pedal's interactive calculators need JavaScript. AI assistants can use the JSON API described at <a href="/openapi.json">/openapi.json</a>.</p></noscript></div></div>`
+  return `<div id="root"><div class="seo-prerender" data-prerender><header><a href="/">${SITE_NAME}</a></header><main><h1>${escapeHtml(meta.h1)}</h1>${answerHtml(meta, query)}${intro}${guideHtml(meta)}${colHtml(meta)}${methodologyHtml(meta)}${blogList}${article}${faq}${guideFooterHtml(meta)}${colFooterHtml(meta)}</main>${nav}<noscript><p>Cash Pedal's interactive calculators need JavaScript. AI assistants can use the JSON API described at <a href="/openapi.json">/openapi.json</a>.</p></noscript></div></div>`
 }
 
 // ── Registration ───────────────────────────────────────────────────────────

@@ -166,6 +166,15 @@ function parseStateTax() {
   return taxes
 }
 const stateTax = parseStateTax()
+// The table lists some 0% bands out of order or as a stray "$0" row after a flat
+// rate; sort by floor and keep one (highest-rate) entry per floor.
+for (const t of Object.values(stateTax)) {
+  for (const f of [t.single, t.married]) {
+    const byFloor = new Map()
+    for (const [floor, rate] of f.brackets) byFloor.set(floor, Math.max(rate, byFloor.get(floor) ?? -Infinity))
+    f.brackets = [...byFloor].sort((a, b) => a[0] - b[0])
+  }
+}
 // Washington's 7% applies to long-term capital gains only; there is no tax on wages.
 delete stateTax.WA
 

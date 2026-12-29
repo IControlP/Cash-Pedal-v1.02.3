@@ -95,6 +95,17 @@ function bracketTax(taxable, brackets) {
 // State income tax on wages from the Tax Foundation 2026 table: brackets,
 // standard deduction and exemptions (or credits) per filing status. Estimate
 // only — no federal-deduction add-backs, local taxes or income exclusions.
+// Brackets as [[floor, rate]] sorted by floor, one entry per floor (the
+// highest rate wins a tie). The Tax Foundation table lists some states' 0%
+// band out of order (Ohio) or as a stray [0, 0] row after a flat rate (Iowa,
+// Kentucky, Louisiana, New Jersey); taken in source order those rows capped
+// the real brackets and zeroed the tax.
+export function normalizeBrackets(brackets) {
+  const byFloor = new Map()
+  for (const [floor, rate] of brackets) byFloor.set(floor, Math.max(rate, byFloor.get(floor) ?? -Infinity))
+  return [...byFloor].sort((a, b) => a[0] - b[0])
+}
+
 export function stateIncomeTax(gross, state, married, children = 0) {
   const t = STATES[state]?.stateTax
   if (!t) return 0 // no wage income tax (AK, FL, NV, NH, SD, TN, TX, WA, WY)
@@ -103,7 +114,7 @@ export function stateIncomeTax(gross, state, married, children = 0) {
   taxable -= t.dependentIsCredit ? 0 : t.dependent * children
   taxable = Math.max(0, taxable)
   let tax = 0
-  const b = f.brackets
+  const b = normalizeBrackets(f.brackets)
   for (let i = 0; i < b.length; i++) {
     const [floor, rate] = b[i]
     const top = i + 1 < b.length ? b[i + 1][0] : Infinity
